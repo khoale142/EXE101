@@ -136,11 +136,13 @@ export type MarketingMenuCategory = {
 export type MarketingMenuVariant = {
   id: number;
   productId: number;
+  businessId?: number;
   sku?: string | null;
   size: string;
   price: number;
   costPrice: number;
   isActive: boolean;
+  recipeLineCount?: number;
   createdAt?: string | null;
 };
 
@@ -171,6 +173,82 @@ export type MarketingMenuProductDetail = {
   isBestSeller: boolean;
   createdAt?: string | null;
   variants: MarketingMenuVariant[];
+};
+
+export type MarketingMenuIngredient = {
+  id: number;
+  businessId: number;
+  code: string;
+  name: string;
+  category: string | null;
+  storageUnit: string | null;
+  usageUnit: string | null;
+  conversionRatio: number;
+  parentId: number | null;
+  parentCode: string | null;
+  parentName: string | null;
+  processingRatio: number;
+  costPerStorageUnit: number | null;
+  isStockCounted: boolean;
+  toleranceBuffer: number;
+  countSheetType: string;
+  createdAt?: string | null;
+};
+
+export type MarketingMenuIngredientListResponse = {
+  items: MarketingMenuIngredient[];
+  pagination: {
+    limit: number;
+    offset: number;
+    total: number;
+  };
+};
+
+export type MarketingMenuIngredientPayload = {
+  mode: "DIRECT" | "VIRTUAL";
+  code: string;
+  name: string;
+  category?: string | null;
+  storageUnit?: string | null;
+  usageUnit: string;
+  conversionRatio?: number;
+  costPerStorageUnit?: number | null;
+  countSheetType: string;
+  toleranceBuffer?: number;
+  parentIngredientId?: number | null;
+  parentInputQty?: number | null;
+  virtualOutputQty?: number | null;
+};
+
+export type MarketingMenuRecipeLine = {
+  id: number;
+  businessId: number;
+  productVariantId: number;
+  ingredientId: number;
+  ingredientCode: string;
+  ingredientName: string;
+  ingredientCategory: string | null;
+  quantity: number;
+  unitInRecipe: string | null;
+  ingredientUsageUnit: string | null;
+  parentId: number | null;
+  parentCode: string | null;
+  parentName: string | null;
+  processingRatio: number;
+  finalDeductIngredientId: number;
+  finalDeductIngredientCode: string;
+  finalDeductIngredientName: string;
+  finalDeductQuantityPerItem: number;
+};
+
+export type MarketingMenuVariantRecipeResponse = {
+  variant: {
+    id: number;
+    size: string;
+    productId: number;
+    productName: string;
+  };
+  lines: MarketingMenuRecipeLine[];
 };
 
 /* ─── Fixed Combo Management Types ─── */
@@ -563,8 +641,10 @@ export const marketingApi = {
   updateMenuVariant: (
     id: number,
     body: {
+      sku?: string | null;
       size?: string;
       price?: number;
+      costPrice?: number;
       isActive?: boolean;
     },
   ) =>
@@ -575,6 +655,49 @@ export const marketingApi = {
   toggleMenuVariantActive: (id: number, isActive: boolean) =>
     api
       .patch<{ data: any }>(`/marketing/menu/variants/${id}/toggle-active`, { isActive })
+      .then((r) => r.data.data),
+
+  listMenuIngredients: (params?: {
+    keyword?: string;
+    isStockCounted?: boolean;
+    includeVirtual?: boolean;
+    limit?: number;
+    offset?: number;
+  }) =>
+    api
+      .get<{ data: MarketingMenuIngredientListResponse }>(
+        "/marketing/menu/ingredients",
+        { params },
+      )
+      .then((r) => r.data.data),
+
+  createMenuIngredient: (body: MarketingMenuIngredientPayload) =>
+    api
+      .post<{ data: MarketingMenuIngredient }>("/marketing/menu/ingredients", body)
+      .then((r) => r.data.data),
+
+  getMenuVariantRecipe: (variantId: number) =>
+    api
+      .get<{ data: MarketingMenuVariantRecipeResponse }>(
+        `/marketing/menu/variants/${variantId}/recipe`,
+      )
+      .then((r) => r.data.data),
+
+  replaceMenuVariantRecipe: (
+    variantId: number,
+    body: {
+      lines: Array<{
+        ingredientId: number;
+        quantity: number;
+        unitInRecipe?: string | null;
+      }>;
+    },
+  ) =>
+    api
+      .put<{ data: MarketingMenuVariantRecipeResponse }>(
+        `/marketing/menu/variants/${variantId}/recipe`,
+        body,
+      )
       .then((r) => r.data.data),
 
   // ── Fixed Combo Management ─────────────────────────────────────

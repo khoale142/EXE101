@@ -2,24 +2,21 @@ import { ApiError } from "../../utils/apiError";
 
 type RecipeRow = {
   product_variant_id: number;
-  ingredient_id: number;
+  recipe_ingredient_id: number;
+  recipe_ingredient_name: string;
+  recipe_usage_unit: string | null;
+  unit_in_recipe: string | null;
   quantity: number;
+  parent_id: number | null;
+  processing_ratio: number | null;
+  target_ingredient_id: number;
+  target_ingredient_name: string;
+  target_is_stock_counted: boolean;
 };
 
-type IngredientRow = {
-  id: number;
-  name: string;
-  usage_unit: string | null;
-  is_stock_counted: boolean;
-};
-
-type DisposalOrderLineRow = {
-  id: number;
-  ingredient_id: number;
-  quantity_to_deduct: number;
-  ingredient_name_snapshot: string;
-  is_stock_counted: boolean;
-};
+function round4(value: number) {
+  return Math.round(Number(value || 0) * 10000) / 10000;
+}
 
 async function getAllowNegativeStock(client: any): Promise<boolean> {
   const r = await client.query(
@@ -48,17 +45,59 @@ export async function deductInventoryForOrder(params: {
   const { client, storeId, orderId, items, actorUserId } = params;
   if (!items.length) return;
 
-  const variantIds = items.map((x) => Number(x.productVariantId));
+  const existedR = await client.query(
+    `
+      SELECT 1
+      FROM coffee_chain_db.inventory_transactions
+      WHERE type = 'sale'
+        AND reference_table = 'orders'
+        AND reference_id = $1
+      LIMIT 1
+    `,
+    [orderId],
+  );
 
-  // 1) Load recipe thật từ product_recipes
+  if (existedR.rows[0]) return;
+
+  const cleanItems = items
+    .map((x) => ({
+      productVariantId: Number(x.productVariantId),
+      quantity: Number(x.quantity),
+    }))
+    .filter(
+      (x) =>
+        Number.isFinite(x.productVariantId) &&
+        x.productVariantId > 0 &&
+        Number.isFinite(x.quantity) &&
+        x.quantity > 0,
+    );
+
+  if (!cleanItems.length) return;
+
+  const variantIds = Array.from(
+    new Set(cleanItems.map((x) => Number(x.productVariantId))),
+  );
+
   const recipeR = await client.query(
     `
       SELECT
-        product_variant_id,
-        ingredient_id,
-        quantity
-      FROM coffee_chain_db.product_recipes
-      WHERE product_variant_id = ANY($1::bigint[])
+        pr.product_variant_id,
+        pr.ingredient_id AS recipe_ingredient_id,
+        i.name AS recipe_ingredient_name,
+        i.usage_unit AS recipe_usage_unit,
+        pr.unit_in_recipe,
+        pr.quantity,
+        i.parent_id,
+        i.processing_ratio,
+        COALESCE(parent_i.id, i.id) AS target_ingredient_id,
+        COALESCE(parent_i.name, i.name) AS target_ingredient_name,
+        COALESCE(parent_i.is_stock_counted, i.is_stock_counted, FALSE) AS target_is_stock_counted
+      FROM coffee_chain_db.product_recipes pr
+      JOIN coffee_chain_db.ingredients i
+        ON i.id = pr.ingredient_id
+      LEFT JOIN coffee_chain_db.ingredients parent_i
+        ON parent_i.id = i.parent_id
+      WHERE pr.product_variant_id = ANY($1::bigint[])
     `,
     [variantIds],
   );
@@ -67,104 +106,115 @@ export async function deductInventoryForOrder(params: {
 
   const recipeByVariant = new Map<number, RecipeRow[]>();
   for (const r of recipes) {
-    const arr = recipeByVariant.get(Number(r.product_variant_id)) || [];
+    const variantId = Number(r.product_variant_id);
+    const arr = recipeByVariant.get(variantId) || [];
     arr.push(r);
-    recipeByVariant.set(Number(r.product_variant_id), arr);
+    recipeByVariant.set(variantId, arr);
   }
 
-  // 2) Gom tổng lượng nguyên liệu cần trừ
   const needByIng = new Map<number, number>();
+  const nameByIng = new Map<number, string>();
+  const countedIngIds = new Set<number>();
 
-  for (const it of items) {
-    const rs = recipeByVariant.get(Number(it.productVariantId)) || [];
+  for (const item of cleanItems) {
+    const rs = recipeByVariant.get(Number(item.productVariantId)) || [];
     if (!rs.length) continue;
 
     for (const rr of rs) {
-      const add = Number(rr.quantity) * Number(it.quantity);
+      const recipeUnit = String(rr.unit_in_recipe ?? "").trim();
+      const usageUnit = String(rr.recipe_usage_unit ?? "").trim();
+
+      if (recipeUnit !== usageUnit) {
+        throw new ApiError(
+          400,
+          `Recipe unit mismatch for ingredient ${rr.recipe_ingredient_name}: recipe unit=${
+            recipeUnit || "(empty)"
+          } but usage_unit=${usageUnit || "(empty)"}`,
+        );
+      }
+
+      const baseUsage = round4(Number(rr.quantity) * Number(item.quantity));
+      if (!Number.isFinite(baseUsage) || baseUsage <= 0) continue;
+
+      let finalUsage = baseUsage;
+
+      if (rr.parent_id != null) {
+        const ratio = Number(rr.processing_ratio);
+        if (!Number.isFinite(ratio) || ratio <= 0) {
+          throw new ApiError(
+            400,
+            `Invalid processing_ratio for ingredient ${rr.recipe_ingredient_name}`,
+          );
+        }
+
+        finalUsage = round4(baseUsage * ratio);
+      }
+
+      const targetIngredientId = Number(rr.target_ingredient_id);
+      if (!Number.isFinite(targetIngredientId) || targetIngredientId <= 0) {
+        throw new ApiError(
+          400,
+          `Invalid target ingredient for recipe ingredient ${rr.recipe_ingredient_name}`,
+        );
+      }
+
       needByIng.set(
-        Number(rr.ingredient_id),
-        (needByIng.get(Number(rr.ingredient_id)) || 0) + add,
+        targetIngredientId,
+        round4((needByIng.get(targetIngredientId) || 0) + finalUsage),
       );
+
+      nameByIng.set(
+        targetIngredientId,
+        String(rr.target_ingredient_name || `ingredient#${targetIngredientId}`),
+      );
+
+      if (Boolean(rr.target_is_stock_counted)) {
+        countedIngIds.add(targetIngredientId);
+      }
     }
   }
 
   if (needByIng.size === 0) return;
 
-  const ingIds = Array.from(needByIng.keys());
-
-  // 3) Load meta ingredient
-  const ingR = await client.query(
-    `
-      SELECT
-        id,
-        name,
-        usage_unit,
-        is_stock_counted
-      FROM coffee_chain_db.ingredients
-      WHERE id = ANY($1::bigint[])
-    `,
-    [ingIds],
-  );
-
-  const ingredients = ingR.rows as IngredientRow[];
-
-  type DisposalOrderLineRow = {
-    id: number;
-    ingredient_id: number;
-    quantity_to_deduct: number;
-    ingredient_name_snapshot: string;
-    is_stock_counted: boolean;
-  };
-
-  const ingMap = new Map<number, IngredientRow>();
-  for (const i of ingredients) {
-    ingMap.set(Number(i.id), i);
-  }
-
   const allowNeg = await getAllowNegativeStock(client);
 
-  // 4) Check âm kho nếu policy không cho âm
-  if (!allowNeg) {
-    const countedIds = ingIds.filter((id) => ingMap.get(id)?.is_stock_counted);
+  if (!allowNeg && countedIngIds.size > 0) {
+    const countedIds = Array.from(countedIngIds);
 
-    if (countedIds.length) {
-      const stockR = await client.query(
-        `
-          SELECT
-            ingredient_id,
-            quantity
-          FROM coffee_chain_db.stock_levels
-          WHERE store_id = $1
-            AND ingredient_id = ANY($2::bigint[])
-        `,
-        [storeId, countedIds],
-      );
+    const stockR = await client.query(
+      `
+        SELECT
+          ingredient_id,
+          quantity
+        FROM coffee_chain_db.stock_levels
+        WHERE store_id = $1
+          AND ingredient_id = ANY($2::bigint[])
+      `,
+      [storeId, countedIds],
+    );
 
-      const stockMap = new Map<number, number>();
-      for (const s of stockR.rows) {
-        stockMap.set(Number(s.ingredient_id), Number(s.quantity));
-      }
+    const stockMap = new Map<number, number>();
+    for (const s of stockR.rows) {
+      stockMap.set(Number(s.ingredient_id), Number(s.quantity));
+    }
 
-      for (const ingId of countedIds) {
-        const need = Number(needByIng.get(ingId) || 0);
-        const cur = Number(stockMap.get(ingId) ?? 0);
+    for (const ingId of countedIds) {
+      const need = Number(needByIng.get(ingId) || 0);
+      const cur = Number(stockMap.get(ingId) ?? 0);
 
-        if (cur - need < 0) {
-          const ingName = ingMap.get(ingId)?.name || `ingredient#${ingId}`;
-          throw new ApiError(
-            409,
-            `Khong du ton kho: ${ingName} (con ${cur}, can ${need})`,
-          );
-        }
+      if (cur - need < 0) {
+        const ingName = nameByIng.get(ingId) || `ingredient#${ingId}`;
+        throw new ApiError(
+          409,
+          `Khong du ton kho: ${ingName} (con ${cur}, can ${need})`,
+        );
       }
     }
   }
 
-  // 5) Ghi inventory_transactions loại sale
-  // Trigger DB của mày sẽ tự cập nhật stock_after / stock_levels
   for (const [ingredientId, needQty] of needByIng.entries()) {
-    const meta = ingMap.get(Number(ingredientId));
-    if (!meta) continue;
+    const ingName =
+      nameByIng.get(Number(ingredientId)) || `ingredient#${ingredientId}`;
 
     await client.query(
       `
@@ -188,7 +238,7 @@ export async function deductInventoryForOrder(params: {
         actorUserId,
         -Math.abs(Number(needQty)),
         orderId,
-        `Order#${orderId} - ${meta.name}`,
+        `Order#${orderId} - ${ingName}`,
       ],
     );
   }

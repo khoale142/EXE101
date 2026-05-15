@@ -2,6 +2,8 @@ import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { authApi } from "../api/auth.api";
 import { portalToBasePath, useAuthStore } from "../../../app/store/auth.store";
+import InternalPortalLoginCard from "../components/InternalPortalLoginCard";
+import { POS_PORTAL_ROUTE } from "../config/internalPortalRoutes";
 
 export default function PosLoginPage() {
   const navigate = useNavigate();
@@ -41,12 +43,16 @@ export default function PosLoginPage() {
           data.user?.stores ??
           (normalizedStoreId
             ? [
-                {
-                  id: normalizedStoreId,
-                  name: normalizedStoreName || `Store #${normalizedStoreId}`,
-                },
-              ]
+              {
+                id: normalizedStoreId,
+                name: normalizedStoreName || `Store #${normalizedStoreId}`,
+              },
+            ]
             : undefined),
+        businessIds: data.user?.businessIds,
+        currentBusinessId: data.user?.currentBusinessId,
+        currentBusinessName: data.user?.currentBusinessName,
+        businesses: data.user?.businesses,
       } as const;
 
       setTokensAndUser(data.accessToken, data.refreshToken, user);
@@ -57,66 +63,28 @@ export default function PosLoginPage() {
   };
 
   return (
-    <div className="cafe-page">
-      <div className="cafe-card" style={{ padding: 32 }}>
-        <h1 className="cafe-title">Đăng nhập máy POS</h1>
-        <p className="cafe-subtitle">
-          Dùng tài khoản cửa hàng để vào giao diện bán hàng tại quầy.{" "}
-          <Link to="/" className="cafe-link">
-            Chọn cổng khác
-          </Link>{" "}
-          nếu bạn không đăng nhập bằng máy POS.
-        </p>
+    <InternalPortalLoginCard
+      title={POS_PORTAL_ROUTE.title}
+      subtitle={POS_PORTAL_ROUTE.subtitle}
+      username={username}
+      password={password}
+      error={err}
+      usernamePlaceholder="Nhập username POS"
+      submitLabel="Đăng nhập POS"
+      onUsernameChange={setUsername}
+      onPasswordChange={setPassword}
+      onSubmit={onSubmit}
+      footer={
+        <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 8 }}>
+          <Link to="/" className="cafe-link" style={{ textAlign: "center" }}>
+            ← Về trang chủ nền tảng
+          </Link>
 
-        <form onSubmit={onSubmit} className="cafe-form">
-          <div>
-            <label className="cafe-label">
-              Tên đăng nhập <span className="required">*</span>
-            </label>
-            <input
-              className="cafe-input"
-              type="text"
-              placeholder="Nhập username POS"
-              autoComplete="username"
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
-            />
-          </div>
-
-          <div>
-            <label className="cafe-label">
-              Mật khẩu <span className="required">*</span>
-            </label>
-            <input
-              className="cafe-input"
-              type="password"
-              placeholder="••••••••"
-              autoComplete="current-password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-            />
-          </div>
-
-          <button type="submit" className="cafe-btn-primary" style={{ width: "100%" }}>
-            Đăng nhập POS
-          </button>
-
-          <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 8 }}>
-            <Link to="/" className="cafe-link" style={{ textAlign: "center" }}>
-              ← Quay lại chọn cổng đăng nhập
-            </Link>
-            <p className="cafe-subtitle" style={{ margin: 0, textAlign: "center", fontSize: "0.9rem" }}>
-              Nếu quên thông tin đăng nhập, vui lòng liên hệ quản lý cửa hàng hoặc office.
-            </p>
-          </div>
-
-          {err && (
-            <p className="cafe-error" style={{ marginTop: 8 }}>
-              {err}
-            </p>
-          )}
-        </form>
-      </div>
-    </div>
+          <p className="cafe-subtitle" style={{ margin: 0, textAlign: "center", fontSize: "0.9rem" }}>
+            Nếu quên thông tin đăng nhập, vui lòng liên hệ quản lý cửa hàng hoặc bộ phận vận hành.
+          </p>
+        </div>
+      }
+    />
   );
 }

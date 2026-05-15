@@ -11,6 +11,14 @@ export type AuthStoreItem = {
   name: string;
 };
 
+export type AuthBusinessItem = {
+  id: number;
+  code?: string;
+  name: string;
+  roleCode?: string;
+  stores?: AuthStoreItem[];
+};
+
 export type AuthUser = {
   id?: number;
   sub: string;
@@ -22,6 +30,10 @@ export type AuthUser = {
   storeId?: number;
   storeName?: string;
   stores?: AuthStoreItem[];
+  businessIds?: number[];
+  currentBusinessId?: number;
+  currentBusinessName?: string;
+  businesses?: AuthBusinessItem[];
 };
 
 export type CustomerCheckinFlash = {
@@ -35,7 +47,11 @@ type AuthState = {
   hydrated: boolean;
   customerCheckinFlash: CustomerCheckinFlash | null;
   hydrateFromStorage: () => Promise<void>;
-  setTokensAndUser: (accessToken: string, refreshToken: string, user: AuthUser) => void;
+  setTokensAndUser: (
+    accessToken: string,
+    refreshToken: string,
+    user: AuthUser,
+  ) => void;
   dismissCustomerCheckinFlash: () => void;
   logout: () => void;
 };
@@ -45,7 +61,12 @@ const USER_KEY = "cc_user";
 function normalizePortal(value: unknown): Portal | undefined {
   if (typeof value !== "string") return undefined;
   const upper = value.trim().toUpperCase();
-  if (upper === "CUSTOMER" || upper === "STORE" || upper === "OFFICE" || upper === "POS") {
+  if (
+    upper === "CUSTOMER" ||
+    upper === "STORE" ||
+    upper === "OFFICE" ||
+    upper === "POS"
+  ) {
     return upper;
   }
   return undefined;
@@ -74,14 +95,53 @@ function normalizeStores(stores?: AuthStoreItem[]) {
   return Array.from(map.values());
 }
 
+function normalizeBusinesses(businesses?: AuthBusinessItem[]) {
+  if (!Array.isArray(businesses)) return undefined;
+
+  const map = new Map<number, AuthBusinessItem>();
+
+  for (const item of businesses) {
+    const id = Number(item?.id);
+    if (!Number.isFinite(id) || id <= 0) continue;
+
+    const code = item?.code ? String(item.code).trim() : undefined;
+    const rawName = item?.name ? String(item.name).trim() : "";
+    const name = rawName || `Business #${id}`;
+    const roleCode = item?.roleCode ? String(item.roleCode).trim() : undefined;
+
+    map.set(id, {
+      id,
+      code,
+      name,
+      roleCode,
+      stores: normalizeStores(item?.stores),
+    });
+  }
+
+  const list = Array.from(map.values());
+  return list.length > 0 ? list : undefined;
+}
+
+function normalizeBusinessIds(businessIds?: number[]) {
+  if (!Array.isArray(businessIds)) return undefined;
+
+  const unique = Array.from(
+    new Set(
+      businessIds
+        .map((x) => Number(x))
+        .filter((x) => Number.isFinite(x) && x > 0),
+    ),
+  );
+
+  return unique.length > 0 ? unique : undefined;
+}
+
 function normalizeStoreIds(storeIds?: number[]) {
   if (!Array.isArray(storeIds)) return undefined;
 
   const unique = Array.from(
     new Set(
-      storeIds
-        .map((x) => Number(x))
-        .filter((x) => Number.isFinite(x) && x > 0),
+      storeIds.map((x) => Number(x)).filter((x) => Number.isFinite(x) && x > 0),
     ),
   );
 
@@ -92,11 +152,7 @@ function normalizeRoles(roles?: string[]) {
   if (!Array.isArray(roles)) return undefined;
 
   const unique = Array.from(
-    new Set(
-      roles
-        .map((item) => String(item || "").trim())
-        .filter(Boolean),
-    ),
+    new Set(roles.map((item) => String(item || "").trim()).filter(Boolean)),
   );
 
   return unique.length > 0 ? unique : undefined;
@@ -111,17 +167,54 @@ function normalizeUser(user: AuthUser): AuthUser {
       : stores?.map((x) => x.id),
   );
 
+  const businesses = normalizeBusinesses(user.businesses);
+  const businessIds = normalizeBusinessIds(
+    user.businessIds && user.businessIds.length > 0
+      ? user.businessIds
+      : businesses?.map((x) => x.id),
+  );
+
   let storeId = user.storeId;
   let storeName = user.storeName?.trim() || undefined;
 
-  if ((!storeId || !storeName) && Array.isArray(stores) && stores.length === 1) {
+  if (
+    (!storeId || !storeName) &&
+    Array.isArray(stores) &&
+    stores.length === 1
+  ) {
     storeId = storeId || stores[0].id;
     storeName = storeName || stores[0].name || `Store #${stores[0].id}`;
   }
 
-  if ((!storeId || !storeName) && Array.isArray(storeIds) && storeIds.length === 1) {
+  if (
+    (!storeId || !storeName) &&
+    Array.isArray(storeIds) &&
+    storeIds.length === 1
+  ) {
     storeId = storeId || storeIds[0];
     storeName = storeName || `Store #${storeIds[0]}`;
+  }
+
+  let currentBusinessId = user.currentBusinessId;
+  let currentBusinessName = user.currentBusinessName?.trim() || undefined;
+
+  if (
+    (!currentBusinessId || !currentBusinessName) &&
+    Array.isArray(businesses) &&
+    businesses.length === 1
+  ) {
+    currentBusinessId = currentBusinessId || businesses[0].id;
+    currentBusinessName =
+      currentBusinessName || businesses[0].name || `Business #${businesses[0].id}`;
+  }
+
+  if (
+    (!currentBusinessId || !currentBusinessName) &&
+    Array.isArray(businessIds) &&
+    businessIds.length === 1
+  ) {
+    currentBusinessId = currentBusinessId || businessIds[0];
+    currentBusinessName = currentBusinessName || `Business #${businessIds[0]}`;
   }
 
   return {
@@ -132,6 +225,10 @@ function normalizeUser(user: AuthUser): AuthUser {
     storeId,
     storeName,
     stores,
+    businessIds,
+    currentBusinessId,
+    currentBusinessName,
+    businesses,
   };
 }
 
@@ -156,8 +253,16 @@ function persistUser(user: AuthUser | null) {
   localStorage.setItem(USER_KEY, JSON.stringify(normalizeUser(user)));
 }
 
-function extractUserFromMePayload(payload: any, fallback: AuthUser | null): AuthUser | null {
-  const raw = payload?.user ?? payload?.customer ?? payload?.data?.user ?? payload?.data?.customer ?? payload;
+function extractUserFromMePayload(
+  payload: any,
+  fallback: AuthUser | null,
+): AuthUser | null {
+  const raw =
+    payload?.user ??
+    payload?.customer ??
+    payload?.data?.user ??
+    payload?.data?.customer ??
+    payload;
   if (!raw || typeof raw !== "object") {
     return fallback ? normalizeUser(fallback) : null;
   }
@@ -165,7 +270,8 @@ function extractUserFromMePayload(payload: any, fallback: AuthUser | null): Auth
   const idValue = raw.id ?? raw.userId ?? raw.customerId ?? fallback?.id;
   const id = Number(idValue);
 
-  const subValue = raw.sub ?? raw.id ?? raw.userId ?? raw.customerId ?? fallback?.sub;
+  const subValue =
+    raw.sub ?? raw.id ?? raw.userId ?? raw.customerId ?? fallback?.sub;
   const sub = subValue != null ? String(subValue) : "";
 
   const portal =
@@ -194,6 +300,22 @@ function extractUserFromMePayload(payload: any, fallback: AuthUser | null): Auth
         : fallback?.storeIds,
   );
 
+  const businesses = normalizeBusinesses(
+    Array.isArray(raw.businesses)
+      ? raw.businesses
+      : Array.isArray(raw.businessList)
+        ? raw.businessList
+        : fallback?.businesses,
+  );
+
+  const businessIds = normalizeBusinessIds(
+    Array.isArray(raw.businessIds)
+      ? raw.businessIds
+      : Array.isArray(businesses)
+        ? businesses.map((item) => item.id)
+        : fallback?.businessIds,
+  );
+
   const roles = normalizeRoles(
     Array.isArray(raw.roles) ? raw.roles : fallback?.roles,
   );
@@ -219,12 +341,22 @@ function extractUserFromMePayload(payload: any, fallback: AuthUser | null): Auth
       (typeof raw.store?.name === "string" && raw.store.name.trim()) ||
       fallback?.storeName,
     stores,
+    businessIds,
+    currentBusinessId: Number(raw.currentBusinessId) || fallback?.currentBusinessId,
+    currentBusinessName:
+      (typeof raw.currentBusinessName === "string" &&
+        raw.currentBusinessName.trim()) ||
+      (typeof raw.business?.name === "string" && raw.business.name.trim()) ||
+      fallback?.currentBusinessName,
+    businesses,
   };
 
   return normalizeUser(nextUser);
 }
 
-async function tryRestoreCustomerDailyCheckin(user: AuthUser | null): Promise<CustomerCheckinFlash | null> {
+async function tryRestoreCustomerDailyCheckin(
+  user: AuthUser | null,
+): Promise<CustomerCheckinFlash | null> {
   if (!user || user.portal !== "CUSTOMER") return null;
 
   try {
@@ -247,13 +379,15 @@ async function tryRestoreCustomerDailyCheckin(user: AuthUser | null): Promise<Cu
 export const storeRoleToBasePath = (roles?: string[]) => {
   const list = roles || [];
   if (list.includes("store_manager")) return "/store/manager";
-  if (list.includes("shift_leader") || list.includes("staff")) return "/store/staff";
+  if (list.includes("shift_leader") || list.includes("staff"))
+    return "/store/staff";
   return "/store";
 };
 
 export const officeRoleToBasePath = (roles?: string[]) => {
   const list = roles || [];
-  if (list.includes("admin") || list.includes("auditor")) return "/office/audit";
+  if (list.includes("admin") || list.includes("auditor"))
+    return "/office/audit";
   if (list.includes("district_manager")) return "/office/dm";
   if (list.includes("marketing_sale")) return "/office/marketing";
   if (list.includes("hr_manager")) return "/office/hr";

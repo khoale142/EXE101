@@ -3,7 +3,6 @@ index.html
 package-lock.json
 package.json
 structure-clean.txt
-structure.txt
 tsconfig.json
 vite.config.ts
 public\vite.svg
@@ -26,6 +25,7 @@ src\features\audit\pages\AuditReportsPage.tsx
 src\features\audit\pages\StoreDataPage.tsx
 src\features\auth\api\auth.api.ts
 src\features\auth\components\InternalPortalLoginCard.tsx
+src\features\auth\config\internalPortalRoutes.ts
 src\features\auth\lib\internalResetFlow.ts
 src\features\auth\pages\CustomerCompleteAccountPage.tsx
 src\features\auth\pages\CustomerForgotPasswordPage.tsx
@@ -170,6 +170,8 @@ src\features\ops-notifications\utils\resolveOpsNotificationTarget.ts
 src\features\payment\api\payment.api.ts
 src\features\payment\hooks\usePaymentStatus.ts
 src\features\payment\pages\PaymentResultPage.tsx
+src\features\platform\lib\miniAppSession.ts
+src\features\platform\pages\PlatformLandingPage.tsx
 src\features\pos\api\comboRules.api.ts
 src\features\pos\api\members.api.ts
 src\features\pos\api\menu.api.ts

@@ -29,6 +29,7 @@ import opsNotificationsRoutes from "../modules/ops-notifications/opsNotification
 import rewardsRoutes from "../modules/rewards/rewards.routes";
 import inventoryReceiptRoutes from "../modules/inventory-receipts/inventoryReceipt.routes";
 import inventoryDisposalRoutes from "../modules/inventory-disposals/inventoryDisposals.routes";
+import businessesRoutes from "../modules/businesses/businesses.routes";
 
 import userDocumentsRoutes from "../modules/user-documents/userDocuments.routes";
 import profileUpdateRequestRoutes from "../modules/profile-update-request/profileUpdateRequest.routes";
@@ -39,14 +40,25 @@ const router = Router();
 
 router.get(
   "/menu",
-  asyncHandler(async (_req, res) => {
-    const data = await getPosMenu();
+  asyncHandler(async (req, res) => {
+    const storeId =
+      req.query.storeId != null && String(req.query.storeId).trim() !== ""
+        ? Number(req.query.storeId)
+        : undefined;
+
+    const businessId =
+      req.query.businessId != null && String(req.query.businessId).trim() !== ""
+        ? Number(req.query.businessId)
+        : undefined;
+
+    const data = await getPosMenu({ storeId, businessId });
     res.json(data);
   })
 );
 
 router.use("/health", healthRoutes);
 router.use("/auth", authRoutes);
+router.use("/businesses", businessesRoutes);
 router.use("/users", usersRoutes);
 router.use("/head-officer", headOfficerRoutes);
 router.use("/marketing", marketingRoutes);

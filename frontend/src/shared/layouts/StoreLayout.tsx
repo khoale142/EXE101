@@ -37,93 +37,102 @@ export default function StoreLayout({ children }: PropsWithChildren) {
   const isManager = user?.roles?.includes("store_manager");
   const homePath = isManager ? "/store/manager" : "/store/staff";
   const userDisplayName = user?.fullName || user?.username || "Tài khoản cửa hàng";
+  const currentStoreName =
+    user?.storeName ||
+    user?.stores?.[0]?.name ||
+    "";
+
+  const currentBusinessName =
+    user?.currentBusinessName ||
+    user?.businesses?.[0]?.name ||
+    "";
 
   const navItems: NavItem[] = isManager
     ? [
-        { to: "/store/manager", label: "Trang chủ", match: (path) => path === "/store/manager" },
-        {
-          to: "/store/manager/employees",
-          label: "Nhân viên",
-          match: (path) => path.startsWith("/store/manager/employees"),
-        },
-        {
-          to: "/store/manager/schedules",
-          label: "Lịch làm việc",
-          match: (path) =>
-            path.startsWith("/store/manager/schedules") ||
-            path.startsWith("/store/manager/assign-schedule"),
-        },
-        {
-          to: "/store/manager/schedule-requests",
-          label: "Yêu cầu đổi ca",
-          match: (path) => path.startsWith("/store/manager/schedule-requests"),
-        },
-        {
-          to: "/store/manager/attendance",
-          label: "Chấm công",
-          match: (path) => path.startsWith("/store/manager/attendance"),
-        },
-        {
-          to: "/store/manager/store-report",
-          label: "Báo cáo quán",
-          match: (path) => path.startsWith("/store/manager/store-report"),
-        },
-        {
-          to: "/store/manager/payroll",
-          label: "Bảng lương",
-          match: (path) => path === "/store/manager/payroll",
-        },
-        {
-          to: "/store/manager/inventory-shift",
-          label: "Tồn kho",
-          match: (path) => path.startsWith("/store/manager/inventory-shift"),
-        },
-        {
-          to: "/store/manager/audit-reports",
-          label: "Phiếu Audit",
-          match: (path) => path.startsWith("/store/manager/audit-reports"),
-        },
-        {
-          to: "/store/manager/help",
-          label: "Hỗ trợ",
-          match: (path) => path === "/store/manager/help",
-        },
-      ]
+      { to: "/store/manager", label: "Trang chủ", match: (path) => path === "/store/manager" },
+      {
+        to: "/store/manager/employees",
+        label: "Nhân viên",
+        match: (path) => path.startsWith("/store/manager/employees"),
+      },
+      {
+        to: "/store/manager/schedules",
+        label: "Lịch làm việc",
+        match: (path) =>
+          path.startsWith("/store/manager/schedules") ||
+          path.startsWith("/store/manager/assign-schedule"),
+      },
+      {
+        to: "/store/manager/schedule-requests",
+        label: "Yêu cầu đổi ca",
+        match: (path) => path.startsWith("/store/manager/schedule-requests"),
+      },
+      {
+        to: "/store/manager/attendance",
+        label: "Chấm công",
+        match: (path) => path.startsWith("/store/manager/attendance"),
+      },
+      {
+        to: "/store/manager/store-report",
+        label: "Báo cáo quán",
+        match: (path) => path.startsWith("/store/manager/store-report"),
+      },
+      {
+        to: "/store/manager/payroll",
+        label: "Bảng lương",
+        match: (path) => path === "/store/manager/payroll",
+      },
+      {
+        to: "/store/manager/inventory-shift",
+        label: "Tồn kho",
+        match: (path) => path.startsWith("/store/manager/inventory-shift"),
+      },
+      {
+        to: "/store/manager/audit-reports",
+        label: "Phiếu Audit",
+        match: (path) => path.startsWith("/store/manager/audit-reports"),
+      },
+      {
+        to: "/store/manager/help",
+        label: "Hỗ trợ",
+        match: (path) => path === "/store/manager/help",
+      },
+    ]
     : [
-        { to: "/store/staff", label: "Trang chủ", match: (path) => path === "/store/staff" },
-        {
-          to: "/store/staff/profile",
-          label: "Hồ sơ cá nhân",
-          match: (path) => path.startsWith("/store/staff/profile"),
-        },
-        {
-          to: "/store/staff/schedules",
-          label: "Lịch làm việc",
-          match: (path) => path.startsWith("/store/staff/schedules"),
-        },
-        {
-          to: "/store/staff/payroll",
-          label: "Bảng lương",
-          match: (path) => path === "/store/staff/payroll",
-        },
-        {
-          to: "/store/staff/inventory-shift",
-          label: "Kiểm kê tồn kho",
-          match: (path) =>
-            path.startsWith("/store/staff/inventory-shift") ||
-            path.startsWith("/store/staff/inventory-history"),
-        },
-        {
-          to: "/store/staff/inventory-receipts",
-          label: "Nhập hàng",
-          match: (path) => path.startsWith("/store/staff/inventory-receipts"),
-        },
-        {
-          to: "/inventory/disposals/my",
-          label: "Hủy hàng",
-          match: (path) => path.startsWith("/inventory/disposals"),
-        },
-      ];
+      { to: "/store/staff", label: "Trang chủ", match: (path) => path === "/store/staff" },
+      {
+        to: "/store/staff/profile",
+        label: "Hồ sơ cá nhân",
+        match: (path) => path.startsWith("/store/staff/profile"),
+      },
+      {
+        to: "/store/staff/schedules",
+        label: "Lịch làm việc",
+        match: (path) => path.startsWith("/store/staff/schedules"),
+      },
+      {
+        to: "/store/staff/payroll",
+        label: "Bảng lương",
+        match: (path) => path === "/store/staff/payroll",
+      },
+      {
+        to: "/store/staff/inventory-shift",
+        label: "Kiểm kê tồn kho",
+        match: (path) =>
+          path.startsWith("/store/staff/inventory-shift") ||
+          path.startsWith("/store/staff/inventory-history"),
+      },
+      {
+        to: "/store/staff/inventory-receipts",
+        label: "Nhập hàng",
+        match: (path) => path.startsWith("/store/staff/inventory-receipts"),
+      },
+      {
+        to: "/inventory/disposals/my",
+        label: "Hủy hàng",
+        match: (path) => path.startsWith("/inventory/disposals"),
+      },
+    ];
 
   useEffect(() => {
     if (isMenuOpen) {
@@ -298,7 +307,13 @@ export default function StoreLayout({ children }: PropsWithChildren) {
                   {userDisplayName}
                 </div>
                 <div style={{ fontSize: "12px", color: storeTheme.text }}>
-                  {user?.roles?.[0]?.replace("_", " ").toUpperCase()}
+                  {[
+                    currentStoreName,
+                    currentBusinessName,
+                    user?.roles?.[0]?.replace("_", " ").toUpperCase(),
+                  ]
+                    .filter(Boolean)
+                    .join(" • ")}
                 </div>
               </div>
               <div

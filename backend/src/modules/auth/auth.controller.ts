@@ -40,6 +40,7 @@ import {
   sendCompleteAccountOtp,
   verifyCompleteAccountOtp,
   completeCustomerAccount,
+  getAuthenticatedUserContext,
 } from "./auth.service";
 
 export const loginStore = asyncHandler(async (req: Request, res: Response) => {
@@ -71,14 +72,16 @@ export const loginPos = asyncHandler(async (req: Request, res: Response) => {
   res.json(result);
 });
 
-export const customerLogin = asyncHandler(async (req: Request, res: Response) => {
-  const body = customerLoginSchema.parse(req.body);
-  const result = await loginCustomer({
-    identifier: body.identifier,
-    password: body.password,
-  });
-  res.json(result);
-});
+export const customerLogin = asyncHandler(
+  async (req: Request, res: Response) => {
+    const body = customerLoginSchema.parse(req.body);
+    const result = await loginCustomer({
+      identifier: body.identifier,
+      password: body.password,
+    });
+    res.json(result);
+  },
+);
 
 export const customerRegisterMembership = asyncHandler(
   async (req: Request, res: Response) => {
@@ -96,7 +99,7 @@ export const customerRegisterMembership = asyncHandler(
     });
 
     res.status(201).json(result);
-  }
+  },
 );
 
 export const customerChangePassword = asyncHandler(
@@ -111,7 +114,7 @@ export const customerChangePassword = asyncHandler(
     });
 
     res.json(result);
-  }
+  },
 );
 
 export const customerCompleteAccountSendOtp = asyncHandler(
@@ -120,16 +123,18 @@ export const customerCompleteAccountSendOtp = asyncHandler(
     const { email } = customerCompleteAccountSendOtpSchema.parse(req.body);
     const result = await sendCompleteAccountOtp(customerId, email);
     res.json(result);
-  }
+  },
 );
 
 export const customerCompleteAccountVerifyOtp = asyncHandler(
   async (req: Request, res: Response) => {
     const customerId = Number((req as any).user.sub);
-    const { email, otp } = customerCompleteAccountVerifyOtpSchema.parse(req.body);
+    const { email, otp } = customerCompleteAccountVerifyOtpSchema.parse(
+      req.body,
+    );
     const result = await verifyCompleteAccountOtp(customerId, email, otp);
     res.json(result);
-  }
+  },
 );
 
 export const customerCompleteAccountFinish = asyncHandler(
@@ -145,7 +150,7 @@ export const customerCompleteAccountFinish = asyncHandler(
     });
 
     res.json(result);
-  }
+  },
 );
 
 export const refresh = asyncHandler(async (req: Request, res: Response) => {
@@ -160,7 +165,8 @@ export const refresh = asyncHandler(async (req: Request, res: Response) => {
 });
 
 export const me = asyncHandler(async (req: Request, res: Response) => {
-  res.json({ user: (req as any).user });
+  const user = await getAuthenticatedUserContext((req as any).user);
+  res.json({ user });
 });
 
 export const customerSendOtp = asyncHandler(
@@ -168,7 +174,7 @@ export const customerSendOtp = asyncHandler(
     const { email } = sendOtpSchema.parse(req.body);
     const result = await sendRegisterOtp(email);
     res.json(result);
-  }
+  },
 );
 
 export const customerVerifyOtpAndRegister = asyncHandler(
@@ -176,7 +182,7 @@ export const customerVerifyOtpAndRegister = asyncHandler(
     const body = verifyRegisterOtpSchema.parse(req.body);
     const result = await verifyRegisterOtpAndCreate(body);
     res.status(201).json(result);
-  }
+  },
 );
 
 export const customerSendResetOtp = asyncHandler(
@@ -184,7 +190,7 @@ export const customerSendResetOtp = asyncHandler(
     const { email } = sendResetOtpSchema.parse(req.body);
     const result = await sendResetOtp(email);
     res.json(result);
-  }
+  },
 );
 
 export const customerVerifyResetOtp = asyncHandler(
@@ -192,7 +198,7 @@ export const customerVerifyResetOtp = asyncHandler(
     const { email, otp } = verifyResetOtpSchema.parse(req.body);
     const result = await verifyResetOtp(email, otp);
     res.json(result);
-  }
+  },
 );
 
 export const customerResetPassword = asyncHandler(
@@ -200,7 +206,7 @@ export const customerResetPassword = asyncHandler(
     const { email, password } = resetPasswordSchema.parse(req.body);
     const result = await resetPassword(email, password);
     res.json(result);
-  }
+  },
 );
 
 export const storeSendResetOtp = asyncHandler(
@@ -208,7 +214,7 @@ export const storeSendResetOtp = asyncHandler(
     const { email } = sendResetOtpSchema.parse(req.body);
     const result = await sendUserResetOtp("STORE", email);
     res.json(result);
-  }
+  },
 );
 
 export const storeVerifyResetOtp = asyncHandler(
@@ -216,7 +222,7 @@ export const storeVerifyResetOtp = asyncHandler(
     const { email, otp } = verifyResetOtpSchema.parse(req.body);
     const result = await verifyUserResetOtp("STORE", email, otp);
     res.json(result);
-  }
+  },
 );
 
 export const storeResetPassword = asyncHandler(
@@ -224,7 +230,7 @@ export const storeResetPassword = asyncHandler(
     const { email, password } = resetPasswordSchema.parse(req.body);
     const result = await resetUserPassword("STORE", email, password);
     res.json(result);
-  }
+  },
 );
 
 export const officeSendResetOtp = asyncHandler(
@@ -232,7 +238,7 @@ export const officeSendResetOtp = asyncHandler(
     const { email } = sendResetOtpSchema.parse(req.body);
     const result = await sendUserResetOtp("OFFICE", email);
     res.json(result);
-  }
+  },
 );
 
 export const officeVerifyResetOtp = asyncHandler(
@@ -240,7 +246,7 @@ export const officeVerifyResetOtp = asyncHandler(
     const { email, otp } = verifyResetOtpSchema.parse(req.body);
     const result = await verifyUserResetOtp("OFFICE", email, otp);
     res.json(result);
-  }
+  },
 );
 
 export const officeResetPassword = asyncHandler(
@@ -248,5 +254,5 @@ export const officeResetPassword = asyncHandler(
     const { email, password } = resetPasswordSchema.parse(req.body);
     const result = await resetUserPassword("OFFICE", email, password);
     res.json(result);
-  }
+  },
 );

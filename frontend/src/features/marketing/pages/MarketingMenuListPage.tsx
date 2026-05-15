@@ -68,7 +68,7 @@ export default function MarketingMenuListPage() {
         <div>
           <h1 style={{ marginTop: 0, marginBottom: 8 }}>Quản lý menu</h1>
           <p style={heroTextStyle}>
-            Bản demo này chỉ quản lý dữ liệu menu dùng chung toàn hệ thống: tên món, ảnh, giá, variant và trạng thái tạm ngưng.
+            Quản lý menu theo business: món, category, variant và công thức. Nguyên liệu được khai báo riêng trong Ingredient Catalog.
           </p>
           <div style={subtleTextStyle}>{summary}</div>
         </div>
@@ -82,6 +82,9 @@ export default function MarketingMenuListPage() {
           </Link>
           <Link to="/office/marketing/promotions" style={secondaryLinkStyle}>
             Promotions
+          </Link>
+          <Link to="/office/marketing/ingredients" style={secondaryLinkStyle}>
+            Ingredient Catalog
           </Link>
         </div>
       </section>

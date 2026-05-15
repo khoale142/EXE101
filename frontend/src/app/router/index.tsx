@@ -6,11 +6,12 @@
   useRouteError,
   useNavigate,
   isRouteErrorResponse,
+  useParams,
 } from "react-router-dom";
 import type { PropsWithChildren } from "react";
 import { useAuthStore } from "../../app/store/auth.store";
 
-import PortalSelectPage from "../../features/auth/pages/PortalSelectPage";
+import PlatformLandingPage from "../../features/platform/pages/PlatformLandingPage";
 import CustomerLoginPage from "../../features/auth/pages/CustomerLoginPage";
 import CustomerRegisterPage from "../../features/auth/pages/CustomerRegisterPage";
 import CustomerForgotPasswordPage from "../../features/auth/pages/CustomerForgotPasswordPage";
@@ -24,6 +25,14 @@ import StoreBranchSelectPage from "../../features/auth/pages/StoreBranchSelectPa
 import OfficeLoginPage from "../../features/auth/pages/OfficeLoginPage";
 import OfficeBranchSelectPage from "../../features/auth/pages/OfficeBranchSelectPage";
 import PosLoginPage from "../../features/auth/pages/PosLoginPage";
+
+import {
+  getOfficeInternalPath,
+  getStoreInternalPath,
+  OFFICE_PORTAL_ROUTES,
+  POS_PORTAL_ROUTE,
+  STORE_PORTAL_ROUTES,
+} from "../../features/auth/config/internalPortalRoutes";
 
 import AuthLayout from "../../shared/layouts/AuthLayout";
 import StoreLayout from "../../shared/layouts/StoreLayout";
@@ -51,7 +60,8 @@ import VouchersPage from "../../features/marketing/pages/VouchersPage";
 import MarketingComplaintsPage from "../../features/marketing/pages/MarketingComplaintsPage";
 import MarketingComboRuleListPage from "../../features/marketing/pages/MarketingComboRuleListPage";
 import MarketingComboRuleEditorPage from "../../features/marketing/pages/MarketingComboRuleEditorPage";
-
+import MarketingDashboardPage from "../../features/marketing/pages/MarketingDashboardPage";
+import MarketingIngredientsPage from "../../features/marketing/pages/MarketingIngredientsPage";
 
 // Audit pages
 import StoreDataPage from "../../features/audit/pages/StoreDataPage";
@@ -160,13 +170,27 @@ function OfficeLanding() {
   const roles = useAuthStore((s) => s.user?.roles ?? []);
 
   if (roles.includes("marketing_sale"))
-    return <Navigate to="/office/marketing/contents" replace />;
+    return <Navigate to="/office/marketing" replace />;
   if (roles.includes("auditor"))
     return <Navigate to="/office/audit/stores" replace />;
   if (roles.includes("hr_manager"))
     return <Navigate to="/office/hr/payroll" replace />;
 
   return <DashboardPage />;
+}
+
+function LegacyOfficeLoginRedirect() {
+  const { branch } = useParams<{ branch?: string }>();
+  const target = getOfficeInternalPath(branch);
+
+  return <Navigate to={target ?? "/login/office"} replace />;
+}
+
+function LegacyStoreLoginRedirect() {
+  const { branch } = useParams<{ branch?: string }>();
+  const target = getStoreInternalPath(branch);
+
+  return <Navigate to={target ?? "/login/store"} replace />;
 }
 
 function ErrorFallback() {
@@ -247,7 +271,7 @@ function PosMobileFallback() {
           <Link to="/" className="cafe-btn-secondary" style={{ textDecoration: "none" }}>
             Về trang chủ
           </Link>
-          <Link to="/login/pos" className="cafe-btn-primary" style={{ textDecoration: "none" }}>
+          <Link to={POS_PORTAL_ROUTE.path} className="cafe-btn-primary" style={{ textDecoration: "none" }}>
             Về đăng nhập POS
           </Link>
         </div>
@@ -287,7 +311,7 @@ function StoreStaffHome() {
 }
 
 const router = createBrowserRouter([
-  { path: "/", element: <PortalSelectPage /> },
+  { path: "/", element: <PlatformLandingPage /> },
   { path: "/menu", element: <MenuPage /> },
   { path: "/stores", element: <StoreLocationsPage /> },
   { path: "/discover", element: <DiscoverPage /> },
@@ -346,6 +370,73 @@ const router = createBrowserRouter([
     ),
   },
 
+  // Canonical internal login routes
+  {
+    path: "/internal",
+    element: <Navigate to="/login/office" replace />,
+  },
+  {
+    path: OFFICE_PORTAL_ROUTES.audit.path,
+    element: (
+      <AuthLayout>
+        <OfficeLoginPage fixedBranch="audit" />
+      </AuthLayout>
+    ),
+  },
+  {
+    path: OFFICE_PORTAL_ROUTES.dm.path,
+    element: (
+      <AuthLayout>
+        <OfficeLoginPage fixedBranch="dm" />
+      </AuthLayout>
+    ),
+  },
+  {
+    path: OFFICE_PORTAL_ROUTES.marketing.path,
+    element: (
+      <AuthLayout>
+        <OfficeLoginPage fixedBranch="marketing" />
+      </AuthLayout>
+    ),
+  },
+  {
+    path: OFFICE_PORTAL_ROUTES.hr.path,
+    element: (
+      <AuthLayout>
+        <OfficeLoginPage fixedBranch="hr" />
+      </AuthLayout>
+    ),
+  },
+  {
+    path: STORE_PORTAL_ROUTES.manager.path,
+    element: (
+      <AuthLayout>
+        <StoreLoginPage fixedBranch="manager" />
+      </AuthLayout>
+    ),
+  },
+  {
+    path: STORE_PORTAL_ROUTES.staff.path,
+    element: (
+      <AuthLayout>
+        <StoreLoginPage fixedBranch="staff" />
+      </AuthLayout>
+    ),
+  },
+  {
+    path: "/terminal",
+    element: <Navigate to={POS_PORTAL_ROUTE.path} replace />,
+  },
+  {
+    path: POS_PORTAL_ROUTE.path,
+    element: (
+      <AuthLayout>
+        <PosLoginPage />
+      </AuthLayout>
+    ),
+  },
+
+  // Legacy internal login routes kept for backward compatibility
   {
     path: "/login/store",
     element: (
@@ -356,11 +447,7 @@ const router = createBrowserRouter([
   },
   {
     path: "/login/store/:branch",
-    element: (
-      <AuthLayout>
-        <StoreLoginPage />
-      </AuthLayout>
-    ),
+    element: <LegacyStoreLoginRedirect />,
   },
   {
     path: "/forgot-password/store/:branch",
@@ -397,11 +484,7 @@ const router = createBrowserRouter([
   },
   {
     path: "/login/office/:branch",
-    element: (
-      <AuthLayout>
-        <OfficeLoginPage />
-      </AuthLayout>
-    ),
+    element: <LegacyOfficeLoginRedirect />,
   },
   {
     path: "/forgot-password/office/:branch",
@@ -430,11 +513,7 @@ const router = createBrowserRouter([
 
   {
     path: "/login/pos",
-    element: (
-      <AuthLayout>
-        <PosLoginPage />
-      </AuthLayout>
-    ),
+    element: <Navigate to={POS_PORTAL_ROUTE.path} replace />,
   },
 
   // Customer zone
@@ -1124,7 +1203,21 @@ const router = createBrowserRouter([
     element: (
       <RequirePortal portal="OFFICE">
         <RequireRole allowedRoles={["marketing_sale", "admin"]}>
-          <Navigate to="/office/marketing/contents" replace />
+          <OfficeLayout>
+            <MarketingDashboardPage />
+          </OfficeLayout>
+        </RequireRole>
+      </RequirePortal>
+    ),
+  },
+  {
+    path: "/office/marketing/ingredients",
+    element: (
+      <RequirePortal portal="OFFICE">
+        <RequireRole allowedRoles={["marketing_sale", "admin"]}>
+          <OfficeLayout>
+            <MarketingIngredientsPage />
+          </OfficeLayout>
         </RequireRole>
       </RequirePortal>
     ),

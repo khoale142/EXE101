@@ -27,6 +27,8 @@ src\middlewares\notFound.ts
 src\middlewares\optionalAuthGuard.ts
 src\middlewares\portalGuard.ts
 src\middlewares\roleGuard.ts
+src\middlewares\scopeGuard.ts
+src\middlewares\strictRoleGuard.ts
 src\modules\audit\audit.controller.ts
 src\modules\audit\audit.routes.ts
 src\modules\audit\audit.service.ts
@@ -34,6 +36,9 @@ src\modules\auth\auth.controller.ts
 src\modules\auth\auth.routes.ts
 src\modules\auth\auth.schema.ts
 src\modules\auth\auth.service.ts
+src\modules\businesses\businesses.controller.ts
+src\modules\businesses\businesses.routes.ts
+src\modules\businesses\businesses.service.ts
 src\modules\chat\assistant.config.ts
 src\modules\chat\chat.controller.ts
 src\modules\chat\chat.repo.ts

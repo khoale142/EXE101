@@ -3,12 +3,20 @@ import jwt, { type SignOptions } from "jsonwebtoken";
 
 export type Portal = "CUSTOMER" | "STORE" | "OFFICE" | "POS";
 
+export type AuthStoreItem = {
+  id: number;
+  code?: string;
+  name: string;
+};
+
 export type AccessClaims = {
-  sub: string;            // user id (string)
+  sub: string;
   portal: Portal;
   roles?: string[];
-  storeIds?: number[];    // staff/office: nhieu store
-  storeId?: number;       // POS: 1 store
+  storeIds?: number[];
+  storeId?: number;
+  storeName?: string;
+  stores?: AuthStoreItem[];
 };
 
 // Khi verify token, jsonwebtoken có thể trả về iat/exp (reserved claims)

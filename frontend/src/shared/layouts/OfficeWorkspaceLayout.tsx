@@ -97,6 +97,10 @@ export default function OfficeWorkspaceLayout({ children }: PropsWithChildren) {
   const theme = isHrSurface ? hrTheme : officeTheme;
   const homePath = isHrSurface ? "/office/hr" : "/office";
   const userDisplayName = user?.fullName || user?.username || "Tài khoản office";
+  const currentBusinessName =
+    user?.currentBusinessName ||
+    user?.businesses?.[0]?.name ||
+    "";
 
   useEffect(() => {
     if (isMenuOpen) {
@@ -291,7 +295,11 @@ export default function OfficeWorkspaceLayout({ children }: PropsWithChildren) {
               >
                 {userDisplayName}
               </div>
-              <div style={{ fontSize: 12, color: theme.text }}>{formatRoleLabel(user?.roles?.[0])}</div>
+              <div style={{ fontSize: 12, color: theme.text }}>
+                {currentBusinessName
+                  ? `${currentBusinessName} • ${formatRoleLabel(user?.roles?.[0])}`
+                  : formatRoleLabel(user?.roles?.[0])}
+              </div>
             </div>
             <div
               style={{

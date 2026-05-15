@@ -7,11 +7,22 @@ import {
   formatCustomerLevelLabel,
   resolveStoredCustomerLevel,
 } from "../../utils/membershipLevel";
+import {
+  getMyBusinessesForUser,
+  type AuthBusinessItem,
+} from "../businesses/businesses.service";
+import type { VerifiedClaims } from "../../utils/jwt";
 import { tryAutoCheckinOnLogin } from "../rewards/rewards.service";
 import { notifyDailyCheckin } from "../notifications/notifications.service";
 
 const STORE_ROLE_SET = new Set(["staff", "shift_leader", "store_manager"]);
-const OFFICE_ROLE_SET = new Set(["district_manager", "admin", "marketing_sale", "auditor", "hr_manager"]);
+const OFFICE_ROLE_SET = new Set([
+  "district_manager",
+  "admin",
+  "marketing_sale",
+  "auditor",
+  "hr_manager",
+]);
 const POS_ROLE_SET = new Set(["pos"]);
 type InternalResetPortal = Exclude<Portal, "CUSTOMER" | "POS">;
 type ResetOtpScope = "CUSTOMER" | InternalResetPortal;
@@ -31,7 +42,10 @@ const OFFICE_BRANCH_ROLE_MAP: Record<OfficeBranch, string[]> = {
   hr: ["hr_manager", "admin"],
 };
 
-const resetOtpStore = new Map<string, { otp: string; expiresAt: number; verified?: boolean }>();
+const resetOtpStore = new Map<
+  string,
+  { otp: string; expiresAt: number; verified?: boolean }
+>();
 const registerOtpStore = new Map<string, { otp: string; expiresAt: number }>();
 const completeAccountOtpStore = new Map<
   number,
@@ -48,7 +62,9 @@ async function runCustomerLoginDailyCheckin(customerId: number): Promise<void> {
         userId: customerId,
         pointsAwarded: res.pointsAwarded ?? 0,
         streak: res.streak ?? 1,
-      }).catch((err: unknown) => console.error("[auth] notifyDailyCheckin", err));
+      }).catch((err: unknown) =>
+        console.error("[auth] notifyDailyCheckin", err),
+      );
     }
   } catch (err) {
     console.error("[auth] tryAutoCheckinOnLogin", err);
@@ -100,6 +116,42 @@ async function getUserWithRoleByUsername(username: string) {
     | undefined;
 }
 
+type BusinessContext = {
+  businesses?: AuthBusinessItem[];
+  businessIds?: number[];
+  currentBusinessId?: number;
+  currentBusinessName?: string;
+};
+
+function buildBusinessContext(businesses: AuthBusinessItem[]): BusinessContext {
+  if (!businesses.length) return {};
+
+  const first = businesses[0];
+
+  return {
+    businesses,
+    businessIds: businesses.map((b) => b.id),
+    currentBusinessId: first.id,
+    currentBusinessName: first.name,
+  };
+}
+
+async function getBusinessContextForAuth(params: {
+  userId: number;
+  portal: Portal;
+  roles: string[];
+  storeIds?: number[];
+}): Promise<BusinessContext> {
+  const businesses = await getMyBusinessesForUser({
+    userId: params.userId,
+    portal: params.portal,
+    roles: params.roles,
+    storeIds: params.storeIds,
+  });
+
+  return buildBusinessContext(businesses);
+}
+
 async function getUserWithRoleByEmail(email: string) {
   const q = `
     SELECT
@@ -128,7 +180,10 @@ async function getUserWithRoleByEmail(email: string) {
 }
 
 async function getUserStoreIds(userId: number) {
-  const r = await pool.query(`SELECT store_id FROM user_stores WHERE user_id = $1 ORDER BY store_id`, [userId]);
+  const r = await pool.query(
+    `SELECT store_id FROM user_stores WHERE user_id = $1 ORDER BY store_id`,
+    [userId],
+  );
   return r.rows.map((x) => Number(x.store_id));
 }
 
@@ -144,7 +199,7 @@ async function getUserStores(userId: number): Promise<UserStoreItem[]> {
       WHERE us.user_id = $1
       ORDER BY s.name, us.store_id
     `,
-    [userId]
+    [userId],
   );
 
   return r.rows.map((x) => ({
@@ -173,7 +228,7 @@ function inferPortalFromRole(roleName: string | null): Portal {
 
 async function getResettableInternalUserByEmail(
   email: string,
-  portal: InternalResetPortal
+  portal: InternalResetPortal,
 ) {
   const user = await getUserWithRoleByEmail(email);
   if (!user?.email || !user.role_name) {
@@ -191,6 +246,81 @@ async function getResettableInternalUserByEmail(
   return user;
 }
 
+export async function getAuthenticatedUserContext(claims: VerifiedClaims) {
+  if (claims.portal === "CUSTOMER") {
+    return claims;
+  }
+
+  const userId = Number(claims.sub);
+  if (!Number.isFinite(userId) || userId <= 0) {
+    throw new ApiError(401, "Invalid user");
+  }
+
+  const r = await pool.query(
+    `
+      SELECT
+        u.id,
+        u.username,
+        u.full_name,
+        u.is_active,
+        r.name AS role_name
+      FROM users u
+      LEFT JOIN roles r ON r.id = u.role_id
+      WHERE u.id = $1
+      LIMIT 1
+    `,
+    [userId],
+  );
+
+  const user = r.rows[0] as
+    | {
+        id: number;
+        username: string;
+        full_name: string;
+        is_active: boolean;
+        role_name: string | null;
+      }
+    | undefined;
+
+  if (!user) throw new ApiError(401, "User not found");
+  if (!user.is_active)
+    throw new ApiError(403, "Tài khoản đã bị khóa/nghỉ việc");
+
+  const roleName = user.role_name || "";
+  const roles = roleName ? [roleName] : claims.roles || [];
+  const stores = await getUserStores(user.id);
+  const storeIds = stores.map((s) => s.id);
+
+  let storeId = claims.storeId;
+  let storeName = claims.storeName;
+
+  if ((!storeId || !storeName) && stores.length === 1) {
+    storeId = stores[0].id;
+    storeName = stores[0].name;
+  }
+
+  const businessContext = await getBusinessContextForAuth({
+    userId: user.id,
+    portal: claims.portal,
+    roles,
+    storeIds,
+  });
+
+  return {
+    id: user.id,
+    sub: String(user.id),
+    username: user.username,
+    fullName: user.full_name,
+    portal: claims.portal,
+    roles,
+    storeIds,
+    storeId,
+    storeName,
+    stores,
+    ...businessContext,
+  };
+}
+
 export async function loginStoreByBranch(params: {
   username: string;
   password: string;
@@ -198,8 +328,10 @@ export async function loginStoreByBranch(params: {
 }) {
   const user = await getUserWithRoleByUsername(params.username);
   if (!user) throw new ApiError(401, "Sai tài khoản hoặc mật khẩu");
-  if (!user.is_active) throw new ApiError(403, "Tài khoản đã bị khóa/nghỉ việc");
-  if (!user.password_hash?.trim()) throw new ApiError(400, "Tài khoản chưa được thiết lập mật khẩu");
+  if (!user.is_active)
+    throw new ApiError(403, "Tài khoản đã bị khóa/nghỉ việc");
+  if (!user.password_hash?.trim())
+    throw new ApiError(400, "Tài khoản chưa được thiết lập mật khẩu");
 
   const ok = await comparePassword(params.password, user.password_hash);
   if (!ok) throw new ApiError(401, "Sai tài khoản hoặc mật khẩu");
@@ -216,7 +348,7 @@ export async function loginStoreByBranch(params: {
       403,
       params.branch === "manager"
         ? "Tài khoản không có quyền store manager"
-        : "Tài khoản không thuộc nhánh store này"
+        : "Tài khoản không thuộc nhánh store này",
     );
   }
 
@@ -231,6 +363,13 @@ export async function loginStoreByBranch(params: {
     stores,
   };
 
+  const businessContext = await getBusinessContextForAuth({
+    userId: user.id,
+    portal: "STORE",
+    roles: claims.roles,
+    storeIds,
+  });
+
   return {
     user: {
       id: user.id,
@@ -240,6 +379,7 @@ export async function loginStoreByBranch(params: {
       roles: claims.roles,
       storeIds,
       stores,
+      ...businessContext,
     },
     accessToken: signAccessToken(claims),
     refreshToken: signRefreshToken(claims),
@@ -253,7 +393,8 @@ export async function loginOfficeByBranch(params: {
 }) {
   const user = await getUserWithRoleByUsername(params.username);
   if (!user) throw new ApiError(401, "Sai username hoặc password");
-  if (!user.is_active) throw new ApiError(403, "Tài khoản đã bị khóa/nghỉ việc");
+  if (!user.is_active)
+    throw new ApiError(403, "Tài khoản đã bị khóa/nghỉ việc");
 
   const ok = await comparePassword(params.password, user.password_hash);
   if (!ok) throw new ApiError(401, "Sai username hoặc password");
@@ -284,6 +425,13 @@ export async function loginOfficeByBranch(params: {
     stores,
   };
 
+  const businessContext = await getBusinessContextForAuth({
+    userId: user.id,
+    portal: "OFFICE",
+    roles: claims.roles,
+    storeIds,
+  });
+
   return {
     user: {
       id: user.id,
@@ -293,6 +441,7 @@ export async function loginOfficeByBranch(params: {
       roles: claims.roles,
       storeIds,
       stores,
+      ...businessContext,
     },
     accessToken: signAccessToken(claims),
     refreshToken: signRefreshToken(claims),
@@ -302,7 +451,8 @@ export async function loginOfficeByBranch(params: {
 export async function loginPos(params: { username: string; password: string }) {
   const user = await getUserWithRoleByUsername(params.username);
   if (!user) throw new ApiError(401, "Sai username hoặc password");
-  if (!user.is_active) throw new ApiError(403, "Tài khoản đã bị khóa/nghỉ việc");
+  if (!user.is_active)
+    throw new ApiError(403, "Tài khoản đã bị khóa/nghỉ việc");
 
   const ok = await comparePassword(params.password, user.password_hash);
   if (!ok) throw new ApiError(401, "Sai username hoặc password");
@@ -337,6 +487,13 @@ export async function loginPos(params: { username: string; password: string }) {
     ],
   };
 
+  const businessContext = await getBusinessContextForAuth({
+    userId: user.id,
+    portal: "POS",
+    roles: claims.roles,
+    storeIds: [storeId],
+  });
+
   return {
     user: {
       id: user.id,
@@ -347,13 +504,17 @@ export async function loginPos(params: { username: string; password: string }) {
       storeId,
       storeName,
       stores: claims.stores,
+      ...businessContext,
     },
     accessToken: signAccessToken(claims),
     refreshToken: signRefreshToken(claims),
   };
 }
 
-export async function loginCustomer(params: { identifier: string; password: string }) {
+export async function loginCustomer(params: {
+  identifier: string;
+  password: string;
+}) {
   const identifier = params.identifier.trim();
 
   const q = isEmailLike(identifier)
@@ -388,7 +549,8 @@ export async function loginCustomer(params: { identifier: string; password: stri
 
   if (!customer) throw new ApiError(401, "Sai email/SĐT hoặc mật khẩu");
   if (!customer.is_active) throw new ApiError(403, "Tài khoản đã bị khóa");
-  if (!customer.password_hash) throw new ApiError(400, "Tài khoản chưa có mật khẩu");
+  if (!customer.password_hash)
+    throw new ApiError(400, "Tài khoản chưa có mật khẩu");
 
   const ok = await comparePassword(params.password, customer.password_hash);
   if (!ok) throw new ApiError(401, "Sai email/SĐT hoặc mật khẩu");
@@ -468,7 +630,7 @@ export async function registerMembership(params: {
         params.gender ?? "other",
         params.birthday ?? null,
         params.city ?? null,
-      ]
+      ],
     );
 
     const customer = r.rows[0] as {
@@ -525,7 +687,10 @@ export async function registerMembership(params: {
 
 export async function sendResetOtp(email: string) {
   const normalized = email.trim().toLowerCase();
-  const r = await pool.query(`SELECT id FROM customers WHERE LOWER(email) = $1 LIMIT 1`, [normalized]);
+  const r = await pool.query(
+    `SELECT id FROM customers WHERE LOWER(email) = $1 LIMIT 1`,
+    [normalized],
+  );
   if (r.rows.length === 0) throw new ApiError(404, "Email chưa đăng ký");
 
   const otp = generateOtp();
@@ -545,7 +710,10 @@ export async function sendResetOtp(email: string) {
 
 export async function sendRegisterOtp(email: string) {
   const normalized = email.trim().toLowerCase();
-  const r = await pool.query(`SELECT id FROM customers WHERE LOWER(email) = $1 LIMIT 1`, [normalized]);
+  const r = await pool.query(
+    `SELECT id FROM customers WHERE LOWER(email) = $1 LIMIT 1`,
+    [normalized],
+  );
   if (r.rows.length > 0) throw new ApiError(409, "Email đã được đăng ký");
 
   const otp = generateOtp();
@@ -580,10 +748,12 @@ export async function verifyRegisterOtpAndCreate(params: {
     registerOtpStore.delete(normalized);
     throw new ApiError(400, "OTP đã hết hạn");
   }
-  if (entry.otp !== params.otp.trim()) throw new ApiError(400, "OTP không đúng");
+  if (entry.otp !== params.otp.trim())
+    throw new ApiError(400, "OTP không đúng");
   registerOtpStore.delete(normalized);
 
-  const fullName = `${params.firstName.trim()} ${params.lastName.trim()}`.trim();
+  const fullName =
+    `${params.firstName.trim()} ${params.lastName.trim()}`.trim();
   return registerMembership({
     fullName,
     email: params.email,
@@ -623,7 +793,7 @@ export async function resetPassword(email: string, password: string) {
          must_change_password = FALSE
      WHERE LOWER(email) = $2
      RETURNING id`,
-    [hash, normalized]
+    [hash, normalized],
   );
   if (r.rows.length === 0) throw new ApiError(404, "Không tìm thấy tài khoản");
   return { message: "Đặt lại mật khẩu thành công" };
@@ -631,7 +801,7 @@ export async function resetPassword(email: string, password: string) {
 
 export async function sendUserResetOtp(
   portal: InternalResetPortal,
-  email: string
+  email: string,
 ) {
   const normalized = email.trim().toLowerCase();
   await getResettableInternalUserByEmail(normalized, portal);
@@ -644,7 +814,9 @@ export async function sendUserResetOtp(
   await sendOtpEmail(normalized, otp, "reset");
 
   if (!process.env.SMTP_USER || !process.env.SMTP_PASS) {
-    console.log(`[${portal} RESET OTP - SMTP chưa cấu hình] ${normalized} -> ${otp}`);
+    console.log(
+      `[${portal} RESET OTP - SMTP chưa cấu hình] ${normalized} -> ${otp}`,
+    );
   }
 
   return { message: "OTP đã gửi về email của bạn" };
@@ -653,7 +825,7 @@ export async function sendUserResetOtp(
 export async function verifyUserResetOtp(
   portal: InternalResetPortal,
   email: string,
-  otp: string
+  otp: string,
 ) {
   const normalized = email.trim().toLowerCase();
   await getResettableInternalUserByEmail(normalized, portal);
@@ -674,7 +846,7 @@ export async function verifyUserResetOtp(
 export async function resetUserPassword(
   portal: InternalResetPortal,
   email: string,
-  password: string
+  password: string,
 ) {
   const normalized = email.trim().toLowerCase();
   await getResettableInternalUserByEmail(normalized, portal);
@@ -691,7 +863,7 @@ export async function resetUserPassword(
      SET password_hash = $1
      WHERE LOWER(email) = $2
      RETURNING id`,
-    [hash, normalized]
+    [hash, normalized],
   );
 
   if (r.rows.length === 0) throw new ApiError(404, "Không tìm thấy tài khoản");
@@ -708,7 +880,7 @@ export async function changeCustomerPassword(params: {
      FROM customers
      WHERE id = $1
      LIMIT 1`,
-    [params.customerId]
+    [params.customerId],
   );
 
   const customer = r.rows[0] as
@@ -716,9 +888,13 @@ export async function changeCustomerPassword(params: {
     | undefined;
 
   if (!customer) throw new ApiError(404, "Không tìm thấy tài khoản");
-  if (!customer.password_hash) throw new ApiError(400, "Tài khoản chưa có mật khẩu");
+  if (!customer.password_hash)
+    throw new ApiError(400, "Tài khoản chưa có mật khẩu");
 
-  const ok = await comparePassword(params.currentPassword, customer.password_hash);
+  const ok = await comparePassword(
+    params.currentPassword,
+    customer.password_hash,
+  );
   if (!ok) throw new ApiError(400, "Mật khẩu hiện tại không đúng");
 
   const hash = await hashPassword(params.newPassword);
@@ -728,13 +904,16 @@ export async function changeCustomerPassword(params: {
      SET password_hash = $1,
          must_change_password = FALSE
      WHERE id = $2`,
-    [hash, params.customerId]
+    [hash, params.customerId],
   );
 
   return { message: "Đổi mật khẩu thành công" };
 }
 
-export async function sendCompleteAccountOtp(customerId: number, email: string) {
+export async function sendCompleteAccountOtp(
+  customerId: number,
+  email: string,
+) {
   const normalized = email.trim().toLowerCase();
 
   const existed = await pool.query(
@@ -743,7 +922,7 @@ export async function sendCompleteAccountOtp(customerId: number, email: string) 
      WHERE LOWER(email) = $1
        AND id <> $2
      LIMIT 1`,
-    [normalized, customerId]
+    [normalized, customerId],
   );
   if (existed.rows.length > 0) {
     throw new ApiError(409, "Email đã được đăng ký");
@@ -761,18 +940,25 @@ export async function sendCompleteAccountOtp(customerId: number, email: string) 
   });
 
   if (!process.env.SMTP_USER || !process.env.SMTP_PASS) {
-    console.log(`[COMPLETE ACCOUNT OTP - SMTP chưa cấu hình] ${normalized} -> ${otp}`);
+    console.log(
+      `[COMPLETE ACCOUNT OTP - SMTP chưa cấu hình] ${normalized} -> ${otp}`,
+    );
   }
 
   return { message: "OTP đã gửi về email của bạn" };
 }
 
-export async function verifyCompleteAccountOtp(customerId: number, email: string, otp: string) {
+export async function verifyCompleteAccountOtp(
+  customerId: number,
+  email: string,
+  otp: string,
+) {
   const normalized = email.trim().toLowerCase();
   const entry = completeAccountOtpStore.get(customerId);
 
   if (!entry) throw new ApiError(400, "OTP hết hạn hoặc chưa gửi");
-  if (entry.email !== normalized) throw new ApiError(400, "Email xác thực không khớp");
+  if (entry.email !== normalized)
+    throw new ApiError(400, "Email xác thực không khớp");
   if (Date.now() > entry.expiresAt) {
     completeAccountOtpStore.delete(customerId);
     throw new ApiError(400, "OTP đã hết hạn");
@@ -804,7 +990,7 @@ export async function completeCustomerAccount(params: {
      FROM customers
      WHERE id = $1
      LIMIT 1`,
-    [params.customerId]
+    [params.customerId],
   );
 
   const customer = r.rows[0] as
@@ -812,9 +998,13 @@ export async function completeCustomerAccount(params: {
     | undefined;
 
   if (!customer) throw new ApiError(404, "Không tìm thấy tài khoản");
-  if (!customer.password_hash) throw new ApiError(400, "Tài khoản chưa có mật khẩu");
+  if (!customer.password_hash)
+    throw new ApiError(400, "Tài khoản chưa có mật khẩu");
 
-  const ok = await comparePassword(params.currentPassword, customer.password_hash);
+  const ok = await comparePassword(
+    params.currentPassword,
+    customer.password_hash,
+  );
   if (!ok) throw new ApiError(400, "Mật khẩu hiện tại không đúng");
 
   const hash = await hashPassword(params.newPassword);
@@ -827,7 +1017,7 @@ export async function completeCustomerAccount(params: {
            password_hash = $2,
            must_change_password = FALSE
        WHERE id = $3`,
-      [normalized, hash, params.customerId]
+      [normalized, hash, params.customerId],
     );
   } catch (err: any) {
     if (err?.code === "23505") {
