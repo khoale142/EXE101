@@ -127,7 +127,7 @@ export const kdsUpdateStatus = asyncHandler(async (req: Request, res: Response) 
   const currentRes = await pool.query(
     `
       SELECT id, store_id, status, customer_id, order_code
-      FROM orders
+      FROM coffee_chain_db.orders
       WHERE id = $1 AND store_id = $2
       LIMIT 1
     `,
@@ -149,7 +149,7 @@ export const kdsUpdateStatus = asyncHandler(async (req: Request, res: Response) 
   }
 
   const updateSql = `
-    UPDATE orders
+    UPDATE coffee_chain_db.orders
     SET status = $1, completed_at = NOW()
     WHERE id = $2 AND store_id = $3
     RETURNING id, status, completed_at

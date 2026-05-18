@@ -90,6 +90,8 @@ src\features\marketing\pages\MarketingComplaintsPage.tsx
 src\features\marketing\pages\MarketingContentDetailPage.tsx
 src\features\marketing\pages\MarketingContentEditorPage.tsx
 src\features\marketing\pages\MarketingContentsPage.tsx
+src\features\marketing\pages\MarketingDashboardPage.tsx
+src\features\marketing\pages\MarketingIngredientsPage.tsx
 src\features\marketing\pages\MarketingMenuEditorPage.tsx
 src\features\marketing\pages\MarketingMenuListPage.tsx
 src\features\marketing\pages\VouchersPage.tsx

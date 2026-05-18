@@ -113,6 +113,7 @@ import CustomerCompleteAccountPage from "../../features/auth/pages/CustomerCompl
 import PublicPickupBoardPage from "../../features/public/pages/PublicPickupBoardPage";
 import PosCustomerPreviewPage from "../../features/pos/pages/PosCustomerPreviewPage.tsx";
 import MarketingMenuListPage from "../../features/marketing/pages/MarketingMenuListPage";
+import MarketingMenuCreatePage from "../../features/marketing/pages/MarketingMenuCreatePage";
 import MarketingMenuEditorPage from "../../features/marketing/pages/MarketingMenuEditorPage";
 
 import CustomerPromotionsPage from "../../features/member/pages/CustomerPromotionsPage";
@@ -1522,6 +1523,18 @@ const router = createBrowserRouter([
         <RequireRole allowedRoles={["marketing_sale", "admin"]}>
           <OfficeLayout>
             <MarketingMenuListPage />
+          </OfficeLayout>
+        </RequireRole>
+      </RequirePortal>
+    ),
+  },
+  {
+    path: "/office/marketing/menu/new",
+    element: (
+      <RequirePortal portal="OFFICE">
+        <RequireRole allowedRoles={["marketing_sale", "admin"]}>
+          <OfficeLayout>
+            <MarketingMenuCreatePage />
           </OfficeLayout>
         </RequireRole>
       </RequirePortal>

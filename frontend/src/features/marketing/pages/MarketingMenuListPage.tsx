@@ -74,6 +74,9 @@ export default function MarketingMenuListPage() {
         </div>
 
         <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+          <Link to="/office/marketing/menu/new" style={primaryLinkStyle}>
+            + Thêm món
+          </Link>
           <Link to="/office/marketing/contents" style={secondaryLinkStyle}>
             Nội dung marketing
           </Link>
@@ -247,4 +250,5 @@ const actionLinkStyle: React.CSSProperties = { textDecoration: "none", border: "
 const actionButtonStyle: React.CSSProperties = { border: "1px solid #d9dce1", borderRadius: 10, padding: "8px 10px", background: "#fff", cursor: "pointer" };
 const primaryButtonStyle: React.CSSProperties = { border: "1px solid #2f5c4f", background: "#2f5c4f", color: "#fff", borderRadius: 10, padding: "10px 14px", cursor: "pointer" };
 const secondaryButtonStyle: React.CSSProperties = { border: "1px solid #d9dce1", background: "#fff", color: "#374151", borderRadius: 10, padding: "10px 14px", cursor: "pointer" };
+const primaryLinkStyle: React.CSSProperties = { textDecoration: "none", border: "1px solid #2f5c4f", background: "#2f5c4f", color: "#fff", borderRadius: 10, padding: "10px 14px", fontWeight: 700 };
 const secondaryLinkStyle: React.CSSProperties = { textDecoration: "none", border: "1px solid #d9dce1", background: "#fff", color: "#374151", borderRadius: 10, padding: "10px 14px", fontWeight: 700 };

@@ -672,6 +672,11 @@ export async function listPublicHomeOffers(
     WHERE vd.deleted_at IS NULL
       AND vd.is_active = TRUE
       AND vd.is_public = TRUE
+      AND COALESCE(vd.stamps_required, 0) <= 0
+      AND (
+        vd.total_quantity IS NULL
+        OR COALESCE(vd.redeemed_quantity, 0) < vd.total_quantity
+      )
       AND (
         (vd.fixed_start_at IS NULL AND vd.fixed_end_at IS NULL)
         OR (
@@ -1143,7 +1148,9 @@ export async function createVoucherRewardDef(params: {
         pointsCost,
         null,
         benefitType,
-        benefitType === "DISCOUNT" ? (params.rewardType ?? null) : null,
+        benefitType === "DISCOUNT"
+          ? (params.rewardType ?? "FIXED")
+          : "FIXED",
         benefitType === "DISCOUNT" && params.rewardType === "PERCENT"
           ? (params.discountPercent ?? null)
           : null,

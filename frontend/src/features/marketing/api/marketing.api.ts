@@ -175,6 +175,25 @@ export type MarketingMenuProductDetail = {
   variants: MarketingMenuVariant[];
 };
 
+export type MarketingMenuVariantPayload = {
+  sku?: string | null;
+  size: string;
+  price: number;
+  costPrice?: number;
+  isActive?: boolean;
+};
+
+export type MarketingMenuProductPayload = {
+  categoryId?: number | null;
+  name: string;
+  imageUrl?: string | null;
+  isActive?: boolean;
+  isSoldOut?: boolean;
+  isNew?: boolean;
+  isBestSeller?: boolean;
+  variants?: MarketingMenuVariantPayload[];
+};
+
 export type MarketingMenuIngredient = {
   id: number;
   businessId: number;
@@ -612,6 +631,11 @@ export const marketingApi = {
       .get<{ data: MarketingMenuProductDetail }>(`/marketing/menu/products/${id}`)
       .then((r) => r.data.data),
 
+  createMenuProduct: (body: MarketingMenuProductPayload) =>
+    api
+      .post<{ data: MarketingMenuProductDetail }>("/marketing/menu/products", body)
+      .then((r) => r.data.data),
+
   updateMenuProduct: (
     id: number,
     body: {
@@ -655,6 +679,14 @@ export const marketingApi = {
   toggleMenuVariantActive: (id: number, isActive: boolean) =>
     api
       .patch<{ data: any }>(`/marketing/menu/variants/${id}/toggle-active`, { isActive })
+      .then((r) => r.data.data),
+
+  createMenuVariant: (productId: number, body: MarketingMenuVariantPayload) =>
+    api
+      .post<{ data: any }>(
+        `/marketing/menu/products/${productId}/variants`,
+        body,
+      )
       .then((r) => r.data.data),
 
   listMenuIngredients: (params?: {

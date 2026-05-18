@@ -36,8 +36,20 @@ export async function getActiveComboRules() {
   return r.rows;
 }
 
-export async function getVariantMetaByIds(variantIds: number[]) {
+export async function getVariantMetaByIds(
+  variantIds: number[],
+  businessId?: number,
+) {
   if (!variantIds.length) return [];
+
+  const values: any[] = [variantIds];
+  const whereParts = [`pv.id = ANY($1::bigint[])`];
+
+  if (businessId != null) {
+    values.push(businessId);
+    whereParts.push(`pv.business_id = $${values.length}`);
+    whereParts.push(`p.business_id = $${values.length}`);
+  }
 
   const r = await pool.query(
     `
@@ -57,11 +69,13 @@ export async function getVariantMetaByIds(variantIds: number[]) {
       FROM coffee_chain_db.product_variants pv
       JOIN coffee_chain_db.products p
         ON p.id = pv.product_id
+       AND p.business_id = pv.business_id
       LEFT JOIN coffee_chain_db.categories c
         ON c.id = p.category_id
-      WHERE pv.id = ANY($1::bigint[])
+       AND c.business_id = p.business_id
+      WHERE ${whereParts.join(" AND ")}
     `,
-    [variantIds]
+    values,
   );
 
   return r.rows;

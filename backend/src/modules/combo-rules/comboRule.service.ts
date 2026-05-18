@@ -193,6 +193,7 @@ function ensureSupportedRule(rule: ComboRule) {
 }
 
 export async function previewEligibleComboRules(params: {
+  businessId?: number;
   items: CartItemInput[];
 }) {
   const items = params.items || [];
@@ -221,7 +222,7 @@ export async function previewEligibleComboRules(params: {
     new Set([...cartVariantIds, ...ruleVariantIds])
   );
 
-  const rawMetas = await getVariantMetaByIds(allVariantIds);
+  const rawMetas = await getVariantMetaByIds(allVariantIds, params.businessId);
   const metas = rawMetas.map(normalizeMeta);
   const units = expandUnits(items, metas);
 
@@ -432,6 +433,7 @@ export async function previewEligibleComboRules(params: {
 }
 
 export async function validateAppliedComboRules(params: {
+  businessId?: number;
   items: CartItemInput[];
   appliedComboRules?: Array<{
     comboRuleId: number;
@@ -469,7 +471,7 @@ export async function validateAppliedComboRules(params: {
 
   const [ruleRows, rawMetas] = await Promise.all([
     getActiveComboRules(),
-    getVariantMetaByIds(allVariantIds),
+    getVariantMetaByIds(allVariantIds, params.businessId),
   ]);
 
   const metas = rawMetas.map(normalizeMeta);

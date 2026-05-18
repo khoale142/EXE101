@@ -88,6 +88,34 @@ function isSpecialOrderType(orderType?: string) {
   return !!orderType && orderType !== "NORMAL";
 }
 
+async function resolveBusinessIdByStoreId(
+  client: Pool | PoolClient,
+  storeId: number,
+) {
+  const storeIdValue = Number(storeId);
+  if (!Number.isFinite(storeIdValue) || storeIdValue <= 0) {
+    throw new ApiError(400, "StoreId khong hop le");
+  }
+
+  const r = await client.query(
+    `
+      SELECT business_id
+      FROM coffee_chain_db.stores
+      WHERE id = $1
+        AND COALESCE(is_active, TRUE) = TRUE
+      LIMIT 1
+    `,
+    [storeIdValue],
+  );
+
+  const row = r.rows[0];
+  if (!row?.business_id) {
+    throw new ApiError(400, "Store khong ton tai hoac chua gan business");
+  }
+
+  return Number(row.business_id);
+}
+
 function toMoneyCents(value: number) {
   return Math.round(Number(value || 0) * 100);
 }
@@ -387,6 +415,7 @@ type ExpandedOrderItem = {
 };
 
 type PricingBaseResult = {
+  businessId: number;
   mergedItems: ExpandedOrderItem[];
   subtotalAmount: number;
   directTotalAmount: number;
@@ -571,11 +600,13 @@ function allocateComboPrices(
 async function buildBasePricing(
   client: PoolClient,
   params: {
+    storeId: number;
     items: DirectItemInput[];
     combos?: FixedComboInput[];
     appliedComboRules?: AppliedComboRuleInput[];
   },
 ): Promise<PricingBaseResult> {
+  const businessId = await resolveBusinessIdByStoreId(client, params.storeId);
   const directItems = params.items || [];
   const combos = params.combos || [];
 
@@ -599,12 +630,19 @@ async function buildBasePricing(
           ci.product_variant_id,
           ci.quantity,
           pv.price AS variant_price,
-          pv.is_active AS variant_active
+          pv.is_active AS variant_active,
+          pv.business_id AS variant_business_id,
+          p.business_id AS product_business_id,
+          p.is_active AS product_active,
+          COALESCE(p.is_sold_out, FALSE) AS product_sold_out
         FROM coffee_chain_db.combo_products cp
         JOIN coffee_chain_db.combo_items ci
           ON ci.combo_id = cp.id
         JOIN coffee_chain_db.product_variants pv
           ON pv.id = ci.product_variant_id
+        JOIN coffee_chain_db.products p
+          ON p.id = pv.product_id
+         AND p.business_id = pv.business_id
         WHERE cp.id = ANY($1::bigint[])
       `,
       [comboIds],
@@ -617,11 +655,22 @@ async function buildBasePricing(
     directVariantIds.length > 0
       ? await client.query(
         `
-            SELECT id, price, is_active
-            FROM coffee_chain_db.product_variants
-            WHERE id = ANY($1::bigint[])
+            SELECT
+              pv.id,
+              pv.price,
+              pv.is_active,
+              pv.business_id,
+              p.is_active AS product_active,
+              COALESCE(p.is_sold_out, FALSE) AS product_sold_out
+            FROM coffee_chain_db.product_variants pv
+            JOIN coffee_chain_db.products p
+              ON p.id = pv.product_id
+             AND p.business_id = pv.business_id
+            WHERE pv.id = ANY($1::bigint[])
+              AND pv.business_id = $2
+              AND p.business_id = $2
           `,
-        [directVariantIds],
+        [directVariantIds, businessId],
       )
       : { rows: [] as any[] };
 
@@ -630,6 +679,15 @@ async function buildBasePricing(
     if (!r.is_active) {
       throw new ApiError(400, `Variant ${r.id} is inactive`);
     }
+
+    if (!r.product_active) {
+      throw new ApiError(400, `Product of variant ${r.id} is inactive`);
+    }
+
+    if (r.product_sold_out) {
+      throw new ApiError(400, `Product of variant ${r.id} is sold out`);
+    }
+
     directPriceMap.set(Number(r.id), Number(r.price));
   }
 
@@ -637,7 +695,7 @@ async function buildBasePricing(
     if (!directPriceMap.has(it.productVariantId)) {
       throw new ApiError(
         400,
-        `Khong tim thay variantId=${it.productVariantId}`,
+        `Khong tim thay variantId=${it.productVariantId} trong business cua store`,
       );
     }
   }
@@ -661,16 +719,41 @@ async function buildBasePricing(
     }
 
     for (const row of rows) {
+      const variantBusinessId = Number(row.variant_business_id);
+      const productBusinessId = Number(row.product_business_id);
+
+      if (variantBusinessId !== businessId || productBusinessId !== businessId) {
+        throw new ApiError(
+          400,
+          `Combo ${combo.comboId} co mon khong thuoc business cua store`,
+        );
+      }
+
       if (!row.variant_active) {
         throw new ApiError(
           400,
           `Combo ${combo.comboId} contains inactive variant`,
         );
       }
+
+      if (!row.product_active) {
+        throw new ApiError(
+          400,
+          `Combo ${combo.comboId} contains inactive product`,
+        );
+      }
+
+      if (row.product_sold_out) {
+        throw new ApiError(
+          400,
+          `Combo ${combo.comboId} contains sold out product`,
+        );
+      }
     }
   }
 
   const appliedRuleValidation = await validateAppliedComboRules({
+    businessId,
     items: directItems,
     appliedComboRules: params.appliedComboRules || [],
   });
@@ -783,6 +866,7 @@ async function buildBasePricing(
   }
 
   return {
+    businessId,
     mergedItems: Array.from(mergedMap.values()),
     subtotalAmount,
     directTotalAmount,
@@ -1355,7 +1439,11 @@ function countMatchedTriggerQty(
   return qty;
 }
 
-async function buildVariantMetaMap(client: PoolClient, variantIds: number[]) {
+async function buildVariantMetaMap(
+  client: PoolClient,
+  variantIds: number[],
+  businessId: number,
+) {
   if (!variantIds.length) {
     return new Map<
       number,
@@ -1373,9 +1461,12 @@ async function buildVariantMetaMap(client: PoolClient, variantIds: number[]) {
       FROM coffee_chain_db.product_variants pv
       JOIN coffee_chain_db.products p
         ON p.id = pv.product_id
+       AND p.business_id = pv.business_id
       WHERE pv.id = ANY($1::bigint[])
+        AND pv.business_id = $2
+        AND p.business_id = $2
     `,
-    [variantIds],
+    [variantIds, businessId],
   );
 
   const m = new Map<
@@ -1494,10 +1585,16 @@ async function getRuleScopeIds(
 async function getEligibleGiftVariants(
   client: PoolClient,
   rule: NonNullable<PromotionValidationResult["rule"]>,
+  businessId: number,
 ) {
-  const clauses: string[] = [`pv.is_active = TRUE`, `p.is_active = TRUE`];
-  const values: any[] = [];
-  let idx = 1;
+  const clauses: string[] = [
+    `pv.business_id = $1`,
+    `p.business_id = $1`,
+    `pv.is_active = TRUE`,
+    `p.is_active = TRUE`,
+  ];
+  const values: any[] = [businessId];
+  let idx = 2;
 
   if (rule.rewardVariantIds.length > 0) {
     clauses.push(`pv.id = ANY($${idx++}::bigint[])`);
@@ -1530,8 +1627,10 @@ async function getEligibleGiftVariants(
     FROM coffee_chain_db.product_variants pv
     JOIN coffee_chain_db.products p
       ON p.id = pv.product_id
+     AND p.business_id = pv.business_id
     LEFT JOIN coffee_chain_db.categories c
       ON c.id = p.category_id
+     AND c.business_id = p.business_id
     WHERE ${clauses.join(" AND ")}
     ORDER BY p.name, pv.size
   `;
@@ -1551,10 +1650,16 @@ async function getEligibleGiftVariants(
 async function getEligibleVoucherGiftVariants(
   client: PoolClient,
   rule: NonNullable<VoucherValidationResult["rule"]>,
+  businessId: number,
 ) {
-  const clauses: string[] = [`pv.is_active = TRUE`, `p.is_active = TRUE`];
-  const values: any[] = [];
-  let idx = 1;
+  const clauses: string[] = [
+    `pv.business_id = $1`,
+    `p.business_id = $1`,
+    `pv.is_active = TRUE`,
+    `p.is_active = TRUE`,
+  ];
+  const values: any[] = [businessId];
+  let idx = 2;
 
   if (rule.rewardVariantIds.length > 0) {
     clauses.push(`pv.id = ANY($${idx++}::bigint[])`);
@@ -1587,8 +1692,10 @@ async function getEligibleVoucherGiftVariants(
     FROM coffee_chain_db.product_variants pv
     JOIN coffee_chain_db.products p
       ON p.id = pv.product_id
+     AND p.business_id = pv.business_id
     LEFT JOIN coffee_chain_db.categories c
       ON c.id = p.category_id
+     AND c.business_id = p.business_id
     WHERE ${clauses.join(" AND ")}
     ORDER BY p.name, pv.size
   `;
@@ -1609,6 +1716,7 @@ async function resolvePromotionGiftSelection(
   client: PoolClient,
   params: {
     promotion: PromotionValidationResult | null;
+    businessId: number;
     mergedItems: ExpandedOrderItem[];
     selectedGiftItems?: SelectedGiftItemInput[];
   },
@@ -1626,7 +1734,7 @@ async function resolvePromotionGiftSelection(
   const rule = promotion.rule;
 
   const variantIds = params.mergedItems.map((x) => x.productVariantId);
-  const metaMap = await buildVariantMetaMap(client, variantIds);
+  const metaMap = await buildVariantMetaMap(client, variantIds, params.businessId);
   const matchedQty = countMatchedTriggerQty(params.mergedItems, metaMap, rule);
 
   if (matchedQty < rule.triggerQty) {
@@ -1650,7 +1758,7 @@ async function resolvePromotionGiftSelection(
     };
   }
 
-  const eligibleVariants = await getEligibleGiftVariants(client, rule);
+  const eligibleVariants = await getEligibleGiftVariants(client, rule, params.businessId);
 
   if (!eligibleVariants.length) {
     throw new ApiError(
@@ -1754,6 +1862,7 @@ async function resolveVoucherGiftSelection(
   client: PoolClient,
   params: {
     voucher: VoucherValidationResult | null;
+    businessId: number;
     mergedItems: ExpandedOrderItem[];
     selectedGiftItems?: SelectedGiftItemInput[];
     softValidation?: boolean;
@@ -1772,7 +1881,7 @@ async function resolveVoucherGiftSelection(
   const rule = voucher.rule;
 
   const variantIds = params.mergedItems.map((x) => x.productVariantId);
-  const metaMap = await buildVariantMetaMap(client, variantIds);
+  const metaMap = await buildVariantMetaMap(client, variantIds, params.businessId);
   const matchedQty = countMatchedTriggerQty(params.mergedItems, metaMap, rule);
 
   if (matchedQty < rule.triggerQty) {
@@ -1799,7 +1908,7 @@ async function resolveVoucherGiftSelection(
     };
   }
 
-  const eligibleVariants = await getEligibleVoucherGiftVariants(client, rule);
+  const eligibleVariants = await getEligibleVoucherGiftVariants(client, rule, params.businessId);
 
   if (!eligibleVariants.length) {
     throw new ApiError(
@@ -2213,6 +2322,7 @@ export async function previewPosOrderPricing(params: {
   const client = await pool.connect();
   try {
     const base = await buildBasePricing(client, {
+      storeId: params.storeId,
       items: params.items,
       combos: params.combos,
       appliedComboRules: params.appliedComboRules,
@@ -2235,12 +2345,14 @@ export async function previewPosOrderPricing(params: {
 
     const promotionGiftResolved = await resolvePromotionGiftSelection(client, {
       promotion,
+      businessId: base.businessId,
       mergedItems: base.mergedItems,
       selectedGiftItems: params.selectedGiftItems,
     });
 
     const voucherGiftResolved = await resolveVoucherGiftSelection(client, {
       voucher,
+      businessId: base.businessId,
       mergedItems: base.mergedItems,
       selectedGiftItems: params.selectedGiftItems,
       softValidation: Boolean(params.softOfferValidation),
@@ -2388,6 +2500,7 @@ export async function createPosOrder(params: {
     const shiftGate = await assertStoreCanCreatePosOrder(params.storeId);
 
     const base = await buildBasePricing(client, {
+      storeId: params.storeId,
       items: params.items,
       combos: params.combos,
       appliedComboRules: params.appliedComboRules,
@@ -2410,12 +2523,14 @@ export async function createPosOrder(params: {
 
     const promotionGiftResolved = await resolvePromotionGiftSelection(client, {
       promotion,
+      businessId: base.businessId,
       mergedItems: base.mergedItems,
       selectedGiftItems: params.selectedGiftItems,
     });
 
     const voucherGiftResolved = await resolveVoucherGiftSelection(client, {
       voucher,
+      businessId: base.businessId,
       mergedItems: base.mergedItems,
       selectedGiftItems: params.selectedGiftItems,
     });
@@ -2929,6 +3044,7 @@ export async function createPosOrderForGateway(
     const shiftGate = await assertStoreCanCreatePosOrder(params.storeId);
 
     const base = await buildBasePricing(client, {
+      storeId: params.storeId,
       items: params.items,
       combos: params.combos,
       appliedComboRules: params.appliedComboRules,
@@ -2951,12 +3067,14 @@ export async function createPosOrderForGateway(
 
     const promotionGiftResolved = await resolvePromotionGiftSelection(client, {
       promotion,
+      businessId: base.businessId,
       mergedItems: base.mergedItems,
       selectedGiftItems: params.selectedGiftItems,
     });
 
     const voucherGiftResolved = await resolveVoucherGiftSelection(client, {
       voucher,
+      businessId: base.businessId,
       mergedItems: base.mergedItems,
       selectedGiftItems: params.selectedGiftItems,
     });
@@ -3366,6 +3484,7 @@ export async function createMemberOnlineOrder(params: {
 
     currentStep = "buildBasePricing";
     const base = await buildBasePricing(client, {
+      storeId: params.storeId,
       items: params.items,
       combos: params.combos || [],
       appliedComboRules: params.appliedComboRules || [],
@@ -3413,6 +3532,7 @@ export async function createMemberOnlineOrder(params: {
     currentStep = "resolvePromotionGiftSelection";
     const promotionGiftResolved = await resolvePromotionGiftSelection(client, {
       promotion,
+      businessId: base.businessId,
       mergedItems: base.mergedItems,
       selectedGiftItems: params.selectedGiftItems,
     });
@@ -3426,6 +3546,7 @@ export async function createMemberOnlineOrder(params: {
     currentStep = "resolveVoucherGiftSelection";
     const voucherGiftResolved = await resolveVoucherGiftSelection(client, {
       voucher,
+      businessId: base.businessId,
       mergedItems: base.mergedItems,
       selectedGiftItems: params.selectedGiftItems,
       softValidation: true,
@@ -3819,6 +3940,7 @@ export async function holdPosOrder(params: {
     const shiftGate = await assertStoreCanCreatePosOrder(params.storeId);
 
     const base = await buildBasePricing(client, {
+      storeId: params.storeId,
       items: params.items,
       combos: params.combos,
       appliedComboRules: params.appliedComboRules,
@@ -3841,12 +3963,14 @@ export async function holdPosOrder(params: {
 
     const promotionGiftResolved = await resolvePromotionGiftSelection(client, {
       promotion,
+      businessId: base.businessId,
       mergedItems: base.mergedItems,
       selectedGiftItems: params.selectedGiftItems,
     });
 
     const voucherGiftResolved = await resolveVoucherGiftSelection(client, {
       voucher,
+      businessId: base.businessId,
       mergedItems: base.mergedItems,
       selectedGiftItems: params.selectedGiftItems,
     });
@@ -4188,6 +4312,7 @@ export async function payHeldPosOrder(params: {
 
     if (!materializedItems.length) {
       const rebuiltBase = await buildBasePricing(client, {
+        storeId: params.storeId,
         items: payload.items || [],
         combos: payload.combos || [],
         appliedComboRules: payload.appliedComboRules || [],
@@ -5803,6 +5928,7 @@ export async function listPosAvailablePromotions(params: {
   const client = await pool.connect();
   try {
     const base = await buildBasePricing(client, {
+      storeId: params.storeId,
       items: params.items || [],
       combos: params.combos || [],
       appliedComboRules: params.appliedComboRules || [],

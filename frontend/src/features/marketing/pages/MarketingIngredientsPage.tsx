@@ -27,6 +27,7 @@ type IngredientForm = {
   directKind: "RAW" | "DIRECT";
   createVirtualFromRaw: boolean;
   virtualName: string;
+  virtualUsageUnit: string;
 
   category: string;
   storageUnit: string;
@@ -70,6 +71,7 @@ const EMPTY_FORM: IngredientForm = {
   directKind: "RAW",
   createVirtualFromRaw: true,
   virtualName: "",
+  virtualUsageUnit: "ml",
 
   category: "RAW",
   storageUnit: "kg",
@@ -140,6 +142,13 @@ function suggestCountSheetType(family: IngredientFamily, usageUnit: string) {
   }
 
   return "ingredient_dry";
+}
+
+function suggestVirtualUsageUnit(family: IngredientFamily, directUsageUnit: string) {
+  if (family === "COFFEE" || family === "TEA" || family === "SUGAR") return "ml";
+  if (family === "MILK") return "ml";
+  if (family === "TOPPING") return "gr";
+  return directUsageUnit || "unit";
 }
 
 function suggestCategory(
@@ -226,7 +235,7 @@ export default function MarketingIngredientsPage() {
     const ratio = parentInputQty / virtualOutputQty;
 
     if (form.mode === "DIRECT" && form.directKind === "RAW" && form.createVirtualFromRaw) {
-      return `1 ${form.usageUnit || "unit"} ${generatedVirtualCode} = ${formatNumber(
+      return `1 ${form.virtualUsageUnit || "unit"} ${generatedVirtualCode} = ${formatNumber(
         ratio,
       )} ${form.usageUnit || "unit"} ${generatedCode}`;
     }
@@ -273,22 +282,6 @@ export default function MarketingIngredientsPage() {
     setForm((current) => {
       const next = { ...current, ...patch };
 
-      if (
-        patch.mode !== undefined ||
-        patch.family !== undefined ||
-        patch.directKind !== undefined
-      ) {
-        next.category = suggestCategory(
-          next.mode,
-          next.family,
-          next.directKind,
-        );
-      }
-
-      if (patch.family !== undefined || patch.usageUnit !== undefined) {
-        next.countSheetType = suggestCountSheetType(next.family, next.usageUnit);
-      }
-
       if (patch.family !== undefined) {
         if (next.family === "MILK") {
           next.storageUnit = "l";
@@ -307,6 +300,10 @@ export default function MarketingIngredientsPage() {
           next.usageUnit = "gr";
           next.conversionRatio = "1000";
         }
+
+        if (next.mode === "DIRECT" && next.directKind === "RAW") {
+          next.virtualUsageUnit = suggestVirtualUsageUnit(next.family, next.usageUnit);
+        }
       }
 
       if (patch.mode === "VIRTUAL") {
@@ -319,6 +316,22 @@ export default function MarketingIngredientsPage() {
 
       if (patch.mode === "DIRECT") {
         next.parentIngredientId = "";
+      }
+
+      if (
+        patch.mode !== undefined ||
+        patch.family !== undefined ||
+        patch.directKind !== undefined
+      ) {
+        next.category = suggestCategory(
+          next.mode,
+          next.family,
+          next.directKind,
+        );
+      }
+
+      if (patch.family !== undefined || patch.usageUnit !== undefined) {
+        next.countSheetType = suggestCountSheetType(next.family, next.usageUnit);
       }
 
       return next;
@@ -359,6 +372,10 @@ export default function MarketingIngredientsPage() {
     if (form.mode === "DIRECT" && form.directKind === "RAW" && form.createVirtualFromRaw) {
       if (!form.virtualName.trim()) {
         return "Vui lòng nhập tên nguyên liệu sơ chế sẽ tạo từ nguyên liệu thô";
+      }
+
+      if (!form.virtualUsageUnit.trim()) {
+        return "Đơn vị nguyên liệu sơ chế không được để trống";
       }
 
       const parentInputQty = Number(form.parentInputQty);
@@ -429,11 +446,11 @@ export default function MarketingIngredientsPage() {
             code: generatedVirtualCode,
             name: form.virtualName.trim(),
             category: "PREP",
-            storageUnit: form.usageUnit.trim(),
-            usageUnit: form.usageUnit.trim(),
+            storageUnit: form.virtualUsageUnit.trim(),
+            usageUnit: form.virtualUsageUnit.trim(),
             conversionRatio: 1,
             costPerStorageUnit: null,
-            countSheetType: form.countSheetType,
+            countSheetType: suggestCountSheetType(form.family, form.virtualUsageUnit),
             toleranceBuffer: 0,
             parentIngredientId: created.id,
             parentInputQty: Number(form.parentInputQty),
@@ -450,11 +467,7 @@ export default function MarketingIngredientsPage() {
         }
       }
 
-      setForm({
-        ...EMPTY_FORM,
-        family: form.family,
-        countSheetType: form.countSheetType,
-      });
+      setForm(EMPTY_FORM);
 
       await load();
     } catch (e: any) {
@@ -631,6 +644,18 @@ export default function MarketingIngredientsPage() {
                           updateForm({ virtualOutputQty: event.target.value })
                         }
                         placeholder="VD: 1000"
+                        style={inputStyle}
+                      />
+                    </label>
+
+                    <label style={fieldStyle}>
+                      <span style={fieldLabelStyle}>Đơn vị sơ chế dùng trong công thức</span>
+                      <input
+                        value={form.virtualUsageUnit}
+                        onChange={(event) =>
+                          updateForm({ virtualUsageUnit: event.target.value })
+                        }
+                        placeholder="VD: ml, gr, piece"
                         style={inputStyle}
                       />
                     </label>
