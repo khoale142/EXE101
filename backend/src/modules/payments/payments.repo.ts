@@ -1,6 +1,7 @@
 import { pool } from "../../config/db";
 import type { GatewayPaymentStatus } from "./payments.types";
 import { applyCustomerPointsDelta } from "../../utils/membershipLevel";
+import { deductInventoryForOrder } from "../inventory/inventory.service";
 
 export interface InsertPaymentParams {
   order_id: number;
@@ -160,7 +161,7 @@ export async function settleGatewayPayment(params: {
 
     const orderResult = await client.query(
       `
-      SELECT id, status, customer_id, order_code
+      SELECT id, store_id, status, customer_id, order_code, applied_customer_voucher_id
       FROM coffee_chain_db.orders
       WHERE id = $1
       FOR UPDATE
@@ -232,6 +233,78 @@ export async function settleGatewayPayment(params: {
 
     const customerId =
       order.customer_id != null ? Number(order.customer_id) : null;
+
+    const appliedCustomerVoucherId =
+      order.applied_customer_voucher_id != null
+        ? Number(order.applied_customer_voucher_id)
+        : null;
+
+    if (appliedCustomerVoucherId && customerId) {
+      const voucherR = await client.query(
+        `
+          SELECT id, status, used_order_id
+          FROM coffee_chain_db.customer_vouchers
+          WHERE id = $1
+            AND customer_id = $2
+          FOR UPDATE
+        `,
+        [appliedCustomerVoucherId, customerId],
+      );
+
+      const voucher = voucherR.rows[0] ?? null;
+      if (!voucher) {
+        await client.query("ROLLBACK");
+        return { ok: false as const, reason: "voucher_not_found" as const };
+      }
+
+      const voucherStatus = String(voucher.status || "").toUpperCase();
+      const usedOrderId =
+        voucher.used_order_id != null ? Number(voucher.used_order_id) : null;
+
+      if (voucherStatus === "ISSUED") {
+        await client.query(
+          `
+            UPDATE coffee_chain_db.customer_vouchers
+            SET status = 'USED',
+                used_at = NOW(),
+                used_order_id = $1,
+                used_store_id = $2,
+                updated_at = NOW()
+            WHERE id = $3
+              AND status = 'ISSUED'
+          `,
+          [payment.order_id, order.store_id, appliedCustomerVoucherId],
+        );
+      } else if (voucherStatus === "USED" && usedOrderId === Number(payment.order_id)) {
+        // Legacy pending orders may have consumed the voucher before payment.
+        // Treat it as already consumed by this same order and continue.
+      } else {
+        await client.query("ROLLBACK");
+        return { ok: false as const, reason: "voucher_not_payable" as const };
+      }
+    }
+
+    const itemsR = await client.query(
+      `
+        SELECT product_variant_id, SUM(quantity)::int AS quantity
+        FROM coffee_chain_db.order_details
+        WHERE order_id = $1
+        GROUP BY product_variant_id
+      `,
+      [payment.order_id],
+    );
+
+    await deductInventoryForOrder({
+      client,
+      storeId: Number(order.store_id),
+      orderId: Number(payment.order_id),
+      actorUserId: null,
+      items: itemsR.rows.map((row: any) => ({
+        productVariantId: Number(row.product_variant_id),
+        quantity: Number(row.quantity),
+      })),
+    });
+
     const earnedPoints = Math.floor(Math.max(0, Number(payment.amount)) / 1000);
 
     if (customerId && earnedPoints > 0) {

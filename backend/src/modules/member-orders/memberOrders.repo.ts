@@ -1,4 +1,5 @@
 import { pool } from "../../config/db";
+import type { PoolClient } from "pg";
 
 const PAYMENT_METHOD_LABEL: Record<string, string> = {
   gateway: "Thanh toán online",
@@ -420,4 +421,157 @@ export async function updatePickupPostponeRequestStatus(params: {
     [params.requestId, params.status, (params.staffNote || "").trim()]
   );
   return r.rows[0] ?? null;
+}
+
+export type CancelPendingMemberOrderResult =
+  | {
+      ok: true;
+      order: {
+        id: number;
+        orderCode: string;
+        storeId: number;
+        customerId: number;
+        status: string;
+        finalAmount: number;
+      };
+      releasedVoucherIds: number[];
+      expiredGatewayPaymentCount: number;
+    }
+  | {
+      ok: false;
+      reason: "not_found" | "not_pending" | "has_payment";
+      orderStatus?: string;
+    };
+
+async function releaseVoucherUsedByOrder(
+  client: PoolClient,
+  orderId: number,
+): Promise<number[]> {
+  const r = await client.query(
+    `
+      UPDATE coffee_chain_db.customer_vouchers
+      SET status = 'ISSUED',
+          used_at = NULL,
+          used_order_id = NULL,
+          used_store_id = NULL,
+          updated_at = NOW()
+      WHERE used_order_id = $1
+        AND status = 'USED'
+      RETURNING id
+    `,
+    [orderId],
+  );
+
+  return r.rows.map((row: any) => Number(row.id));
+}
+
+async function expirePendingGatewayPaymentsForOrder(
+  client: PoolClient,
+  orderId: number,
+): Promise<number> {
+  const r = await client.query(
+    `
+      UPDATE coffee_chain_db.gateway_payments
+      SET status = 'EXPIRED',
+          updated_at = NOW(),
+          expired_at = COALESCE(expired_at, NOW()),
+          raw_response = COALESCE(raw_response, '{}'::jsonb) || $2::jsonb
+      WHERE order_id = $1
+        AND status = 'PENDING'
+    `,
+    [
+      orderId,
+      JSON.stringify({
+        reason: "customer_cancelled_pending_order",
+        source: "member-orders.cancel-pending",
+      }),
+    ],
+  );
+
+  return r.rowCount ?? 0;
+}
+
+export async function cancelPendingMemberOrder(params: {
+  orderId: number;
+  customerId: number;
+}): Promise<CancelPendingMemberOrderResult> {
+  const client = await pool.connect();
+
+  try {
+    await client.query("BEGIN");
+
+    const orderR = await client.query(
+      `
+        SELECT id, store_id, customer_id, order_code, status, final_amount
+        FROM coffee_chain_db.orders
+        WHERE id = $1
+          AND customer_id = $2
+        FOR UPDATE
+      `,
+      [params.orderId, params.customerId],
+    );
+
+    const order = orderR.rows[0] ?? null;
+    if (!order) {
+      await client.query("ROLLBACK");
+      return { ok: false, reason: "not_found" };
+    }
+
+    const status = String(order.status || "").toLowerCase();
+    if (status !== "pending") {
+      await client.query("ROLLBACK");
+      return { ok: false, reason: "not_pending", orderStatus: status };
+    }
+
+    const paymentR = await client.query(
+      `
+        SELECT 1
+        FROM coffee_chain_db.order_payments
+        WHERE order_id = $1
+        LIMIT 1
+      `,
+      [params.orderId],
+    );
+
+    if (paymentR.rows[0]) {
+      await client.query("ROLLBACK");
+      return { ok: false, reason: "has_payment", orderStatus: status };
+    }
+
+    const releasedVoucherIds = await releaseVoucherUsedByOrder(client, params.orderId);
+    const expiredGatewayPaymentCount = await expirePendingGatewayPaymentsForOrder(client, params.orderId);
+
+    const updatedOrderR = await client.query(
+      `
+        UPDATE coffee_chain_db.orders
+        SET status = 'voided'
+        WHERE id = $1
+          AND status = 'pending'
+        RETURNING id, store_id, customer_id, order_code, status, final_amount
+      `,
+      [params.orderId],
+    );
+
+    const updatedOrder = updatedOrderR.rows[0];
+    await client.query("COMMIT");
+
+    return {
+      ok: true,
+      order: {
+        id: Number(updatedOrder.id),
+        orderCode: String(updatedOrder.order_code),
+        storeId: Number(updatedOrder.store_id),
+        customerId: Number(updatedOrder.customer_id),
+        status: String(updatedOrder.status),
+        finalAmount: Number(updatedOrder.final_amount ?? 0),
+      },
+      releasedVoucherIds,
+      expiredGatewayPaymentCount,
+    };
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
 }

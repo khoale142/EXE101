@@ -12,6 +12,7 @@ import {
   memberCreateIssueForOrder,
   memberResumeOrderSummary,
   memberResumeOrderPayment,
+  memberCancelPendingOrder,
   memberCreatePickupPostponeRequest,
 } from "./memberOrders.controller";
 
@@ -26,6 +27,7 @@ router.get("/", memberListOrders);
 router.get("/issues", memberListOrderIssues);
 router.get("/resume-summary", memberResumeOrderSummary);
 router.post("/:id/resume-payment", memberResumeOrderPayment);
+router.post("/:id/cancel-pending", memberCancelPendingOrder);
 router.post("/:id/review", memberCreateOrderReview);
 router.post("/:id/issues", memberCreateIssueForOrder);
 router.post("/:id/pickup-postpone", memberCreatePickupPostponeRequest);

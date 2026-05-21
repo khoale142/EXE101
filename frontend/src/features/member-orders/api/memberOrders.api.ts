@@ -263,6 +263,17 @@ export type MemberResumePaymentResponse = {
   expiresAt: string | null;
 };
 
+export type MemberCancelPendingOrderResponse = {
+  ok: boolean;
+  order?: {
+    id: number;
+    orderCode?: string;
+    status: string;
+  };
+  releasedVoucher?: boolean;
+  message?: string;
+};
+
 export type MemberCreatePickupPostponeRequest = {
   reason: string;
   expectedArrivalAt?: string | null;
@@ -322,6 +333,11 @@ export const memberOrdersApi = {
 
   resumePayment: (orderId: number) =>
     api.post<MemberResumePaymentResponse>(`/member-orders/${orderId}/resume-payment`).then((r) => r.data),
+
+  cancelPendingOrder: (orderId: number) =>
+    api
+      .post<MemberCancelPendingOrderResponse>(`/member-orders/${orderId}/cancel-pending`)
+      .then((r) => r.data),
 
   getOrderDetail: (orderId: number) =>
     api.get<MemberOrderDetailResponse>(`/member-orders/${orderId}`).then((r) => r.data),

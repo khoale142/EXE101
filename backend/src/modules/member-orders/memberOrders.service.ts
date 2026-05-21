@@ -12,6 +12,7 @@ import {
   getLatestPendingOrderForCustomer,
   getLatestPickupPostponeNotice,
   insertPickupPostponeRequest,
+  cancelPendingMemberOrder as cancelPendingMemberOrderRepo,
 } from "./memberOrders.repo";
 import {
   createCustomerOrderIssue,
@@ -382,6 +383,36 @@ export async function resumeMemberOrderPayment(params: {
   }
 
   return initVietqrPayment(params.orderId);
+}
+
+export async function cancelMemberPendingOrder(params: {
+  orderId: number;
+  customerId: number;
+}) {
+  const result = await cancelPendingMemberOrderRepo({
+    orderId: params.orderId,
+    customerId: params.customerId,
+  });
+
+  if (!result.ok) {
+    if (result.reason === "not_found") {
+      throw new ApiError(404, "Không tìm thấy đơn hàng cần hủy");
+    }
+
+    if (result.reason === "has_payment") {
+      throw new ApiError(400, "Đơn hàng đã có thanh toán, không thể hủy pending");
+    }
+
+    throw new ApiError(400, "Chỉ có thể hủy đơn đang chờ thanh toán");
+  }
+
+  return {
+    ok: true,
+    order: result.order,
+    releasedVoucherIds: result.releasedVoucherIds,
+    releasedVoucherCount: result.releasedVoucherIds.length,
+    expiredGatewayPaymentCount: result.expiredGatewayPaymentCount,
+  };
 }
 
 export async function createMemberPickupPostponeRequest(params: {

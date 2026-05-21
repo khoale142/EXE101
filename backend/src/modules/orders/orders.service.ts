@@ -3512,6 +3512,29 @@ export async function createMemberOnlineOrder(params: {
       rewardType: voucher?.rewardType ?? null,
     });
 
+    if (voucher) {
+      currentStep = "check existing pending order using voucher";
+      const pendingVoucherOrderR = await client.query(
+        `
+          SELECT id, order_code
+          FROM coffee_chain_db.orders
+          WHERE customer_id = $1
+            AND status = 'pending'
+            AND applied_customer_voucher_id = $2
+          ORDER BY created_at DESC
+          LIMIT 1
+        `,
+        [params.customerId, voucher.id],
+      );
+
+      if (pendingVoucherOrderR.rows[0]) {
+        throw new ApiError(
+          409,
+          "Voucher này đang nằm trong một đơn chờ thanh toán. Vui lòng thanh toán tiếp hoặc hủy đơn pending trước.",
+        );
+      }
+    }
+
     currentStep = "getAndValidatePromotionWithRule";
     promotion = hasPromotion
       ? await getAndValidatePromotionWithRule(client, {
@@ -3686,20 +3709,15 @@ export async function createMemberOnlineOrder(params: {
 
     if (voucher) {
       console.log(
-        "[member-order] step: voucher updated + discount application start",
+        "[member-order] step: voucher discount application start (defer consume until payment success)",
         {
           voucherId: voucher.id,
+          orderId: order.id,
         },
       );
 
-      currentStep = "update customer_vouchers";
-      await client.query(
-        `UPDATE coffee_chain_db.customer_vouchers
-         SET status = 'USED', used_at = NOW(), used_order_id = $1, used_store_id = $2, updated_at = NOW()
-         WHERE id = $3 AND status = 'ISSUED'`,
-        [order.id, params.storeId, voucher.id],
-      );
-
+      // Member online orders are only PENDING here. Do not mark the voucher as
+      // USED until the gateway payment is successfully settled.
       currentStep = "insert order_discount_applications (voucher)";
       const voucherDiscountType =
         voucher.benefitType === "GIFT"

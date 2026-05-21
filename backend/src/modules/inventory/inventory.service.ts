@@ -40,9 +40,9 @@ export async function deductInventoryForOrder(params: {
   storeId: number;
   orderId: number;
   items: Array<{ productVariantId: number; quantity: number }>;
-  actorUserId: number;
+  actorUserId?: number | null;
 }) {
-  const { client, storeId, orderId, items, actorUserId } = params;
+  const { client, storeId, orderId, items, actorUserId = null } = params;
   if (!items.length) return;
 
   const existedR = await client.query(

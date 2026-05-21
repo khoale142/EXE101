@@ -67,14 +67,27 @@ export default function MemberResumePaymentPage() {
   const [qr, setQr] = useState<PaymentQrState | null>(null);
   const [paymentCompleted, setPaymentCompleted] = useState(false);
   const [successState, setSuccessState] = useState<PaymentSuccessState | null>(null);
+  const [canceling, setCanceling] = useState(false);
 
   const leaveGuard = usePendingFlowLeaveGuard({
-    enabled: Boolean(!paymentCompleted && order && order.status === "pending" && (resuming || qr?.url)),
+    enabled: Boolean(
+      !paymentCompleted &&
+        !canceling &&
+        order &&
+        order.status === "pending" &&
+        (resuming || qr?.url)
+    ),
   });
 
   const shouldPollPaymentStatus = Boolean(
-    !paymentCompleted && order && order.status === "pending" && qr?.status === "PENDING"
+    !paymentCompleted &&
+      !canceling &&
+      order &&
+      order.status === "pending" &&
+      qr?.status === "PENDING"
   );
+
+  const canCancelPendingOrder = Boolean(order && order.status === "pending" && !paymentCompleted);
 
   const { data: paymentStatus } = usePaymentStatus(order?.id ?? null, {
     enabled: shouldPollPaymentStatus,
@@ -200,7 +213,7 @@ export default function MemberResumePaymentPage() {
   }, [order, paymentStatus]);
 
   const handleResumePayment = async () => {
-    if (!order) return;
+    if (!order || canceling) return;
 
     successHandledRef.current = false;
     setResuming(true);
@@ -236,6 +249,31 @@ export default function MemberResumePaymentPage() {
     }
   };
 
+  const handleCancelPendingOrder = async () => {
+    if (!order || !canCancelPendingOrder || canceling) return;
+
+    const confirmed = window.confirm(
+      "Hủy đơn chưa thanh toán này? Voucher/ưu đãi đã chọn sẽ được trả lại nếu đơn chưa được thanh toán."
+    );
+    if (!confirmed) return;
+
+    setCanceling(true);
+    setError("");
+
+    try {
+      await memberOrdersApi.cancelPendingOrder(order.id);
+      successHandledRef.current = true;
+      setPaymentCompleted(true);
+      setQr(null);
+      showToast("success", "Đã hủy đơn chưa thanh toán");
+      navigate(`/customer/orders/${order.id}`, { replace: true });
+    } catch (e: any) {
+      setError(e?.response?.data?.message || "Không thể hủy đơn chưa thanh toán. Vui lòng thử lại sau.");
+    } finally {
+      setCanceling(false);
+    }
+  };
+
   useEffect(() => {
     if (!order || order.status !== "pending") return;
     void handleResumePayment();
@@ -264,14 +302,24 @@ export default function MemberResumePaymentPage() {
               </p>
               <div className="cafe-btn-group" style={{ justifyContent: "flex-start", marginTop: 0 }}>
                 {order?.status === "pending" ? (
-                  <button
-                    type="button"
-                    className="cafe-btn-primary"
-                    onClick={handleResumePayment}
-                    disabled={resuming}
-                  >
-                    {resuming ? "Đang xử lý..." : "Thử lại"}
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      className="cafe-btn-primary"
+                      onClick={handleResumePayment}
+                      disabled={resuming || canceling}
+                    >
+                      {resuming ? "Đang xử lý..." : "Thử lại"}
+                    </button>
+                    <button
+                      type="button"
+                      className="cafe-btn-secondary"
+                      onClick={handleCancelPendingOrder}
+                      disabled={resuming || canceling}
+                    >
+                      {canceling ? "Đang hủy..." : "Hủy đơn chưa thanh toán"}
+                    </button>
+                  </>
                 ) : null}
                 {order ? (
                   <Link
@@ -384,8 +432,21 @@ export default function MemberResumePaymentPage() {
               ) : null}
 
               <div className="cafe-btn-group">
-                <button type="button" className="cafe-btn-primary" onClick={handleResumePayment} disabled={resuming}>
+                <button
+                  type="button"
+                  className="cafe-btn-primary"
+                  onClick={handleResumePayment}
+                  disabled={resuming || canceling}
+                >
                   {resuming ? "Đang tạo mã mới..." : "Tạo lại mã QR"}
+                </button>
+                <button
+                  type="button"
+                  className="cafe-btn-secondary"
+                  onClick={handleCancelPendingOrder}
+                  disabled={!canCancelPendingOrder || resuming || canceling}
+                >
+                  {canceling ? "Đang hủy..." : "Hủy đơn chưa thanh toán"}
                 </button>
                 <Link
                   to={`/customer/orders/${order.id}`}

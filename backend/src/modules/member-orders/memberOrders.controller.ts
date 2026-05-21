@@ -23,6 +23,7 @@ import {
   getMemberResumeOrderSummary,
   createMemberPickupPostponeRequest,
   resumeMemberOrderPayment as resumeMemberOrderPaymentService,
+  cancelMemberPendingOrder as cancelMemberPendingOrderService,
 } from "./memberOrders.service";
 import { previewEligibleComboRules } from "../combo-rules/comboRule.service";
 
@@ -116,6 +117,22 @@ export const memberResumeOrderPayment = asyncHandler(async (req: Request, res: R
     orderId,
     customerId,
   });
+  res.json(result);
+});
+
+export const memberCancelPendingOrder = asyncHandler(async (req: Request, res: Response) => {
+  const customerId = getCustomerId(req);
+  const orderId = Number(req.params.id);
+
+  if (!Number.isFinite(orderId)) {
+    throw new ApiError(400, "Invalid order ID");
+  }
+
+  const result = await cancelMemberPendingOrderService({
+    orderId,
+    customerId,
+  });
+
   res.json(result);
 });
 
